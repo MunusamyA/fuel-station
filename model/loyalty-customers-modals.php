@@ -1,0 +1,24 @@
+<?php /** Loyalty Customer forms; Bootstrap scrollable modals, no separate CSS/JS. */ ?>
+<div class="modal fade" id="lcAddModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><form id="lcAddForm" class="modal-content">
+ <div class="modal-header"><h2 class="modal-title fs-5">Add Loyalty Customer</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
+ <div class="modal-body"><div class="mb-3"><label for="lcAddName" class="form-label">Name *</label><input id="lcAddName" class="form-control" maxlength="150" required></div>
+ <div class="mb-3"><label for="lcAddMobile" class="form-label">Mobile *</label><input id="lcAddMobile" class="form-control" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" required></div>
+ <div><label for="lcAddQr" class="form-label">QR Code (Optional)</label><input id="lcAddQr" class="form-control" maxlength="80" placeholder="Auto-generate if blank"></div>
+ <div class="mt-3"><label for="lcAddVehicle" class="form-label">Vehicle Type (for Lucky Draw)</label><select id="lcAddVehicle" class="form-select"><option value="">Not specified</option><option value="TWO_WHEELER">Two wheeler</option><option value="FOUR_WHEELER">Four wheeler</option><option value="OTHERS">Others</option></select></div></div>
+ <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" id="lcAddSave" class="btn btn-primary">Add Customer</button></div>
+ </form></div></div>
+<div class="modal fade" id="lcEditModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><form id="lcEditForm" class="modal-content">
+ <div class="modal-header"><h2 class="modal-title fs-5">Edit Loyalty Customer</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
+ <div class="modal-body"><div class="mb-3"><label for="lcEditName" class="form-label">Customer Name *</label><input id="lcEditName" class="form-control" maxlength="150" required></div>
+ <div><label for="lcEditMobile" class="form-label">Mobile *</label><input id="lcEditMobile" class="form-control" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" required></div>
+ <div class="mt-3"><label for="lcEditVehicle" class="form-label">Vehicle Type (for Lucky Draw)</label><select id="lcEditVehicle" class="form-select"><option value="">Not specified</option><option value="TWO_WHEELER">Two wheeler</option><option value="FOUR_WHEELER">Four wheeler</option><option value="OTHERS">Others</option></select></div></div>
+ <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" id="lcEditSave" class="btn btn-primary">Save Changes</button></div>
+ </form></div></div>
+<div class="modal fade" id="lcImportModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+ <div class="modal-header"><h2 class="modal-title fs-5">Import Loyalty Customers (XLSX)</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
+ <div class="modal-body"><div class="d-flex align-items-end flex-wrap gap-2 mb-3"><button class="btn btn-outline-primary" id="lcTemplate" type="button"><i data-lucide="download"></i> Download Template</button><div><label class="form-label" for="lcUpload">XLSX File</label><input type="file" id="lcUpload" class="form-control" accept=".xlsx"></div><button id="lcValidate" class="btn btn-primary" type="button">Validate Import</button></div>
+ <div id="lcImportSummary" role="status"></div><div class="table-responsive"><table class="table table-bordered table-sm"><thead><tr><th>Row</th><th>Name</th><th>Mobile</th><th>QR Code</th></tr></thead><tbody id="lcImportRows"></tbody></table></div></div>
+ <div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancel</button><button id="lcImportSave" class="btn btn-success" type="button" disabled>Confirm &amp; Import</button></div>
+ </div></div></div>
+<div class="modal fade" id="lcStatusModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-header"><h2 class="modal-title fs-5">Change Customer Status</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
+ <div class="modal-body" id="lcStatusText"></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancel</button><button id="lcStatusConfirm" class="btn btn-danger" type="button">Confirm</button></div></div></div></div>

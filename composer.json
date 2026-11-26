@@ -1,0 +1,9 @@
+{
+  "name": "fuel-station/erp-starter",
+  "description": "Universal Fuel Station ERP common starter with business and branch access",
+  "type": "project",
+  "require": {
+    "php": "^8.1",
+    "phpmailer/phpmailer": "^6.9"
+  }
+}
