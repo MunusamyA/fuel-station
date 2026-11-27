@@ -1,0 +1,86 @@
+name: Fuel Station ERP Deployment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuel-station-deployment
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SSH_KNOWN_HOSTS"
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -P '' -f "$HOME/.ssh/deploy_key" > /dev/null
+
+      - name: Verify Hostinger and preview deployment
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          DEPLOY_PATH="${DEPLOY_PATH%/}"
+          EXPECTED_PATH='/home/u923280188/domains/ecommerproject.in/public_html/fuel-station'
+          [[ "$DEPLOY_PATH" == "$EXPECTED_PATH" ]] || { echo 'Unexpected deployment path'; exit 1; }
+          [[ "$SSH_USER" == 'u923280188' ]] || { echo 'Unexpected SSH user'; exit 1; }
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || { echo 'Invalid SSH host'; exit 1; }
+          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$SSH_PORT >= 1 && 10#$SSH_PORT <= 65535 )) || { echo 'Invalid SSH port'; exit 1; }
+          test -f day-book.php
+          test -f api/day-book.php
+
+          ssh -i "$HOME/.ssh/deploy_key" -p "$SSH_PORT" \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=20 "$SSH_USER@$SSH_HOST" \
+            "cd '$DEPLOY_PATH' && test \"\$(pwd -P)\" = '$DEPLOY_PATH' && test -f day-book.php && test -f api/day-book.php && command -v rsync"
+
+          rsync -rtz --checksum --dry-run --itemize-changes --stats \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='.gitignore' \
+            --exclude='.env*' \
+            --exclude='.user.ini' \
+            --exclude='.htaccess' \
+            --exclude='config/' \
+            --exclude='config.php' \
+            --exclude='database.php' \
+            --exclude='db.php' \
+            --exclude='db_config.php' \
+            --exclude='uploads/' \
+            --exclude='storage/' \
+            --exclude='logs/' \
+            --exclude='backups/' \
+            --exclude='vendor/' \
+            --exclude='sql/' \
+            --exclude='*.sql' \
+            --exclude='*.zip' \
+            --exclude='*.log' \
+            --exclude='*.pem' \
+            --exclude='*.key' \
+            -e "ssh -i $HOME/.ssh/deploy_key -p $SSH_PORT -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20" \
+            ./ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
+
+          echo 'Dry run successful. No live application files changed.'
