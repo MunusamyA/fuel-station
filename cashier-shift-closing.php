@@ -1096,4 +1096,3 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
 })();
 </script>
 </section><?php require __DIR__.'/include/footer.php'; ?></main></div></body></html>
-`
