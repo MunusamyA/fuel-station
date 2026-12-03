@@ -243,6 +243,22 @@ try {
             if($gun['suggested_reading']!==null && (float)$reading+0.0001<(float)$gun['suggested_reading'])cod_fail($gun['name'].' opening reading is lower than its previous closing/baseline.',422);
             $selected[$id]=$reading;
         }
+        // Use the same database timestamp for price validation and assignment creation.
+        // The branch row is already locked, also serializing this with Fuel Rate updates.
+        $dutyStart=(string)$db->query('SELECT NOW()')->fetchColumn();
+        $price=$db->prepare('SELECT rate FROM fuel_prices
+          WHERE branch_id=? AND fuel_type_id=? AND effective_at<=?
+          ORDER BY effective_at DESC,id DESC LIMIT 1');
+        $checkedFuel=[];
+        foreach($selected as $id=>$reading){
+            $gun=$availableGuns[$id];$fuelId=(int)$gun['fuel_type_id'];
+            if(isset($checkedFuel[$fuelId]))continue;
+            $price->execute([$branch,$fuelId,$dutyStart]);$rate=$price->fetchColumn();
+            if($rate===false || !is_numeric($rate) || (float)$rate<=0){
+                cod_fail('Fuel rate is not configured for '.$gun['fuel_name'].' at the duty start time. Configure Fuel Rate before assigning '.$gun['name'].'.',409);
+            }
+            $checkedFuel[$fuelId]=true;
+        }
         // An open shift may be extended only if it belongs to the same employee, shift and current day.
         $check=$db->prepare('SELECT es.id,es.work_shift_id,od.business_date FROM employee_shifts es
           JOIN operational_days od ON od.id=es.operational_day_id
@@ -257,12 +273,12 @@ try {
           if($day && (int)$day['status']!==1)cod_fail('The business day is not open for new duty assignments.',409);
           if(!$day){$s=$db->prepare('INSERT INTO operational_days(branch_id,business_date,status) VALUES(?,?,1)');$s->execute([$branch,cod_day()]);$dayId=(int)$db->lastInsertId();}
           else $dayId=(int)$day['id'];
-          $s=$db->prepare('INSERT INTO employee_shifts(operational_day_id,employee_id,work_shift_id,started_at,ended_at,status) VALUES(?,?,?,NOW(),NULL,1)');
-          $s->execute([$dayId,$employeeId,$shiftId]);$employeeShiftId=(int)$db->lastInsertId();
+          $s=$db->prepare('INSERT INTO employee_shifts(operational_day_id,employee_id,work_shift_id,started_at,ended_at,status) VALUES(?,?,?,?,NULL,1)');
+          $s->execute([$dayId,$employeeId,$shiftId,$dutyStart]);$employeeShiftId=(int)$db->lastInsertId();
         }
         $insert=$db->prepare('INSERT INTO gun_assignments(employee_shift_id,gun_id,started_at,ended_at,status,opening_meter_value,closing_meter_value)
-          VALUES(?,?,NOW(),NULL,1,?,NULL)');
-        foreach($selected as $id=>$reading)$insert->execute([$employeeShiftId,$id,$reading]);
+          VALUES(?,?,?,NULL,1,?,NULL)');
+        foreach($selected as $id=>$reading)$insert->execute([$employeeShiftId,$id,$dutyStart,$reading]);
         cod_audit($access,$branch,$company,ACTION_ASSIGN,['operation'=>'give_duty','employee_id'=>$employeeId,'employee_shift_id'=>$employeeShiftId,
           'gun_openings'=>$selected]);
         $db->commit();json_success(count($selected).' gun(s) assigned to '.$staff[$employeeId]['name'].'.',['employee_shift_id'=>$employeeShiftId]);

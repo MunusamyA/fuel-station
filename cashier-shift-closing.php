@@ -508,6 +508,8 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
  function setBusy(v){state.busy=!!v;document.querySelectorAll('.shift-close-page button').forEach(b=>{if(b.id==='scReload')b.disabled=v;else if(b.id==='scEndDuty')b.disabled=v||!finalPerm();else if(b.id.startsWith('scSave')||b.dataset.adjust)b.disabled=v||!edit();else if(b.dataset.masterPermission)b.disabled=v||!((state.master?.allowed_actions||[]).map(Number).includes(Number(b.dataset.masterPermission)));else b.disabled=v;});}
  function option(select,labels){select.replaceChildren();for(const [title,id] of labels)select.add(new Option(title,id));}
 
+ // PHP serializes an empty associative array as []; method IDs must stay object keys.
+ function paymentDetailsMap(raw){return Object.assign({},structuredClone(raw||{}));}
  function methodFor(code){return (state.data?.methods||[]).find(m=>String(m.code).toUpperCase()===code);}
  function tenderInput(id){return document.querySelector('[data-tender-id="'+String(id)+'"]');}
  function availableRows(code){
@@ -677,17 +679,21 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
    row('Cashier Expenses','expense',state.data.finances.adjustment_sums?.cashier_expense||0,openExpense);
    row('Advance Returned','cash',state.data.finances.adjustment_sums?.advance_returned||0,openAdvance);
  }
+ function meterMilli(v){const n=Number(v);return String(v??'').trim()!==''&&Number.isFinite(n)&&n>=0&&Number.isSafeInteger(Math.round(n*1000))?Math.round(n*1000):NaN;}
  function account(){if(!state.data)return {lines:[],fuel:0,errors:[],expected:0,declared:0,diff:0,products:[]};
    let fuel=0,lines=[],errors=[],byProduct={};
    for(const g of state.data.guns){const input=$('scClosing'+g.assignment_id),testing=$('scTest'+g.assignment_id);
      const entered=input?.value?.trim()??'';
      const opening=Number(g.opening),closing=entered===''?opening:Number(entered),test=Number(testing?.value||0);
+     const om=meterMilli(g.opening),cm=meterMilli(entered),tm=meterMilli(testing?.value||'0');
      let amount=0,prev=opening,rate=g.starting_rate,err='';
      if(g.has_reset)err=g.name+': meter reset needs manual reconciliation';
      else if(entered==='')err=g.name+': closing reading required';
-     else if(!Number.isFinite(closing)||closing<opening)err=g.name+': closing below opening';
-     else if(!Number.isFinite(test)||test<0||test>closing-opening)err=g.name+': testing exceeds meter reading';
-     else {for(const e of g.changes){if(e.meter<opening-0.0001||e.meter>closing+0.0001)continue;
+     else if(!Number.isFinite(om))err=g.name+': missing opening meter reading';
+     else if(!Number.isFinite(cm)||cm<om)err=g.name+': closing below opening or invalid';
+     else if(!Number.isFinite(tm)||tm>cm-om)err=g.name+': testing exceeds meter movement';
+     else {for(const e of g.changes){if(meterMilli(e.meter)<om){err=g.name+': rate-change reading below opening; review gun history';break;}
+        if(meterMilli(e.meter)>cm){err=g.name+': closing below recorded rate-change meter '+Number(e.meter).toFixed(3);break;}
         if(e.meter<prev-0.0001){err=g.name+': invalid rate boundary';break;}
         if(e.meter>prev+0.0001){if(rate===null){err=g.name+': missing historical fuel rate';break;}amount+=(e.meter-prev)*rate;}
         prev=e.meter;rate=e.rate;}
@@ -695,7 +701,7 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
        if(!err&&test>0){if(rate===null)err=g.name+': missing rate for testing';else if(g.changes.length)err=g.name+': review test volume across rate changes';else amount-=test*rate;}
      }
      if(err)errors.push(err);amount=err?0:Math.max(0,Math.round(amount*100)/100);
-     const qty=Math.max(0,closing-opening-test);lines.push({name:g.name,fuel:g.fuel,opening,closing,testing:test,litres:qty,amount,warning:err});fuel+=amount;
+     const qty=Number.isFinite(cm-om-tm)?Math.max(0,(cm-om-tm)/1000):0;lines.push({assignment_id:g.assignment_id,name:g.name,fuel:g.fuel,opening,closing,testing:test,litres:qty,amount,warning:err});fuel+=amount;
      if(!byProduct[g.fuel])byProduct[g.fuel]={fuel:g.fuel,litres:0,amount:0};byProduct[g.fuel].litres+=qty;byProduct[g.fuel].amount+=amount;
    }
    const f=state.data.finances,a=f.adjustment_sums||{};
@@ -705,7 +711,7 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
  }
  function recalc(){if(!state.data)return;const a=account();
    if(state.data.shift.status!==1 && state.data.closed){a.expected=Number(state.data.closed.expected_amount);a.declared=Number(state.data.closed.declared_amount);a.diff=Number(state.data.closed.difference_amount);}
-for(const x of a.lines){const g=state.data.guns.find(g=>g.name===x.name);if(!g)continue;
+for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assignment_id);if(!g)continue;
    $('scLitres'+g.assignment_id).textContent=x.litres.toFixed(3);
    $('scGross'+g.assignment_id).textContent=Math.max(0,x.closing-x.opening).toFixed(3);
    $('scPrice'+g.assignment_id).textContent=x.warning?'—':(x.litres>0?(x.amount/x.litres).toFixed(2):g.starting_rate===null?'—':Number(g.starting_rate).toFixed(2));
@@ -722,7 +728,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.name===x.name);if(!g)c
  }
  function payload(){let readings={},tenders={};for(const g of state.data.guns)readings[g.assignment_id]={closing:($('scClosing'+g.assignment_id)?.value||'').trim(),testing:($('scTest'+g.assignment_id)?.value||'0').trim()};
    document.querySelectorAll('[data-tender-id]').forEach(x=>tenders[x.dataset.tenderId]=x.value||'0');
-   return {readings,tenders,tender_details:state.tenderDetails,notes:$('scNotes').value};}
+   return {readings,tenders,tender_details:paymentDetailsMap(state.tenderDetails),notes:$('scNotes').value};}
  function formatDutyDate(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(s||'')))return s||'—';
    const [y,m,d]=s.split('-').map(Number),dt=new Date(y,m-1,d,12),day=dt.toLocaleDateString('en-GB',{weekday:'long'}),month=dt.toLocaleDateString('en-GB',{month:'short'});
    const suffix=(d%100>=11&&d%100<=13)?'th':d%10===1?'st':d%10===2?'nd':d%10===3?'rd':'th';return day+', '+d+suffix+', '+month+' '+y;
@@ -831,7 +837,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.name===x.name);if(!g)c
    const makeTotal=(id,v)=>$(id).textContent=money(v);
    makeTotal('scCreditIssued',finance.credit_issued);makeTotal('scLubeTotal',finance.lube_sales);makeTotal('scCollections',finance.credit_collections);
    makeTotal('scOfficeTotal',finance.adjustment_sums.office_given);makeTotal('scExpenses',finance.adjustment_sums.cashier_expense);makeTotal('scAdvance',finance.adjustment_sums.advance_returned);makeTotal('scCashHandover',finance.cash_handovers||0);
-   const list=$('scTenderInputs');list.replaceChildren();state.tenderDetails=structuredClone(saved.tender_details||{});d.methods.forEach((m)=>{const div=mk('div','sc-payment');const img=mk('img','sc-pic');img.src=pic(['CASH'].includes(m.code)?'cash':['UPI','CARD'].includes(m.code)?'wallet':'receipt');img.alt='';div.append(img,mk('label','fw-semibold',m.name));
+   const list=$('scTenderInputs');list.replaceChildren();state.tenderDetails=paymentDetailsMap(saved.tender_details);d.methods.forEach((m)=>{const div=mk('div','sc-payment');const img=mk('img','sc-pic');img.src=pic(['CASH'].includes(m.code)?'cash':['UPI','CARD'].includes(m.code)?'wallet':'receipt');img.alt='';div.append(img,mk('label','fw-semibold',m.name));
      const input=mk('input','form-control form-control-sm');input.type='number';input.min='0';input.step='0.01';input.dataset.tenderId=m.id;input.value=saved.tenders?.[m.id]??'0';input.disabled=shift.status!==1||!state.allowed.includes(3);input.addEventListener('input',recalc);div.append(input);list.append(div);});
    $('scNotes').value=saved.notes||'';$('scNotes').disabled=shift.status!==1||!state.allowed.includes(3);
    option($('scAdjustMethod'),d.methods.map(x=>[x.name,x.id]));
@@ -844,7 +850,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.name===x.name);if(!g)c
    if(d.closed){$('scMeterNote').textContent='Closed: '+d.closed.closed_at+' · Final difference: '+money(d.closed.difference_amount);}
    renderAdjustmentHistory();refreshModalContext();recalc();ic();setBusy(false);
  }
- async function load(preserveInputs=false){const prior=preserveInputs&&state.data?payload():null;if(!ref){notice('Invalid cashier shift link. Open a cashier from Cashiers On Duty.');return;}setBusy(true);try{const r=await App.api('api/cashier-shift-closing.php?operation=detail&shift_ref='+encodeURIComponent(ref));state.data=r.data;state.allowed=(r.data.allowed_actions||[]).map(Number);notice('');fill();if(prior&&state.data.shift.status===1){for(const g of state.data.guns){const val=prior.readings[g.assignment_id];if(val){$('scClosing'+g.assignment_id).value=val.closing;$('scTest'+g.assignment_id).value=val.testing;}}document.querySelectorAll('[data-tender-id]').forEach(x=>{if(prior.tenders[x.dataset.tenderId]!==undefined)x.value=prior.tenders[x.dataset.tenderId];});$('scNotes').value=prior.notes;state.tenderDetails=structuredClone(prior.tender_details||{});recalc();}}catch(e){notice(e.message||'Could not load shift.');}finally{setBusy(false);}}
+ async function load(preserveInputs=false){const prior=preserveInputs&&state.data?payload():null;if(!ref){notice('Invalid cashier shift link. Open a cashier from Cashiers On Duty.');return;}setBusy(true);try{const r=await App.api('api/cashier-shift-closing.php?operation=detail&shift_ref='+encodeURIComponent(ref));state.data=r.data;state.allowed=(r.data.allowed_actions||[]).map(Number);notice('');fill();if(prior&&state.data.shift.status===1){for(const g of state.data.guns){const val=prior.readings[g.assignment_id];if(val){$('scClosing'+g.assignment_id).value=val.closing;$('scTest'+g.assignment_id).value=val.testing;}}document.querySelectorAll('[data-tender-id]').forEach(x=>{if(prior.tenders[x.dataset.tenderId]!==undefined)x.value=prior.tenders[x.dataset.tenderId];});$('scNotes').value=prior.notes;state.tenderDetails=paymentDetailsMap(prior.tender_details);recalc();}}catch(e){notice(e.message||'Could not load shift.');}finally{setBusy(false);}}
  async function saveDraft(){if(!edit())return false;setBusy(true);try{const r=await api('save_draft',payload());notice(r.message,'success');return true;}catch(e){notice(e.message);return false;}finally{setBusy(false);}}
  function endDuty(){
    if(!finalPerm()||state.busy)return;
@@ -1013,9 +1019,12 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.name===x.name);if(!g)c
    for(const tr of $('scReadingEditRows').querySelectorAll('tr[data-assignment]')){
      const g=state.data.guns.find(x=>String(x.assignment_id)===tr.dataset.assignment);
      const closing=tr.querySelector('.sc-reading-closing').value,testing=tr.querySelector('.sc-reading-testing').value;
-     if(!Number.isFinite(Number(closing))||closing.trim()===''||Number(closing)<Number(g.opening)||Number(testing)<0||Number(testing)>Number(closing)-Number(g.opening)){
-       $('scReadingError').textContent=g.name+': check closing meter and testing litres.';return;
+     const om=meterMilli(g.opening),cm=meterMilli(closing),tm=meterMilli(testing);
+     if(!Number.isFinite(om)||!Number.isFinite(cm)||cm<om||!Number.isFinite(tm)||tm>cm-om){
+       $('scReadingError').textContent=g.name+': enter a valid closing meter (at least '+g.opening+') and testing litres not exceeding meter movement.';return;
      }
+     const boundary=(g.changes||[]).find(x=>meterMilli(x.meter)>cm);
+     if(boundary){$('scReadingError').textContent=g.name+': closing below recorded rate-change meter '+Number(boundary.meter).toFixed(3);return;}
      updates.push({id:g.assignment_id,closing,testing});
    }
    for(const x of updates){$('scClosing'+x.id).value=x.closing;$('scTest'+x.id).value=x.testing;}
@@ -1087,3 +1096,4 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.name===x.name);if(!g)c
 })();
 </script>
 </section><?php require __DIR__.'/include/footer.php'; ?></main></div></body></html>
+`
