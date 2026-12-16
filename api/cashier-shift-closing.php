@@ -43,7 +43,8 @@ function duty_stamp(string $date,mixed $time,bool $closing=false): string {
         if (!is_string($time)||!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/D',$time)) throw new RuntimeException('Enter a valid actual duty time.',422);
         $stamp=$date.' '.$time.(strlen($time)===5?':00':'');
     }
-    if ($stamp>$now) throw new RuntimeException('Duty date/time cannot be in the future.',422);
+    // Working date + shift decide the duty, not the clock: only block dates beyond tomorrow (night shift end).
+    if (substr($stamp,0,10)>(new DateTimeImmutable(substr($now,0,10)))->modify('+1 day')->format('Y-m-d')) throw new RuntimeException('Duty date cannot be in the future.',422);
     return $stamp;
 }
 function duty_start_rate(PDO $db,int $branch,int $fuel,string $start,array $events): ?array {
@@ -182,15 +183,15 @@ function csc_retime_duty(PDO $db,array $input,array $shift,int $branch,array $ac
     }
     foreach($metadata as $rid=>$idx)if(!isset($receiptIds[$rid]))csc_bad('Cash handover #'.$rid.' is missing. Review duty adjustments before correcting.',409);
     if($reviewMap)csc_bad('Cash handover confirmation is stale. Reload and review again.',409);
-    $q=$db->prepare('SELECT es.id,es.started_at,COALESCE(es.ended_at,'.duty_shift_end_sql('es').') AS period_end FROM employee_shifts es WHERE employee_id=? AND id<>? AND status<>3 AND started_at<? AND (COALESCE(es.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(es.ended_at,'.duty_shift_end_sql('es').')>?) LIMIT 1 FOR UPDATE');$q->execute([$shift['employee_id'],$id,$end,$start]);if($h=$q->fetch(PDO::FETCH_ASSOC))csc_bad('Corrected period overlaps cashier duty #'.$h['id'].' ('.$h['started_at'].' to '.($h['period_end']??'unknown').').',409);
+    $q=$db->prepare('SELECT es.id,es.started_at FROM employee_shifts es WHERE employee_id=? AND id<>? AND status=1 AND ended_at IS NULL LIMIT 1 FOR UPDATE');$q->execute([$shift['employee_id'],$id]);if($h=$q->fetch(PDO::FETCH_ASSOC))csc_bad('Cashier still has open duty #'.$h['id'].'. Close it before correcting this duty.',409);
     $q=$db->prepare('SELECT ga.id,ga.gun_id,ga.started_at,ga.opening_meter_value,g.gun_code,g.fuel_type_id FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id AND g.branch_id=? WHERE ga.employee_shift_id=? FOR UPDATE');$q->execute([$branch,$id]);$guns=$q->fetchAll(PDO::FETCH_ASSOC);if(!$guns)csc_bad('No assigned guns found.',409);
     $hquery=$db->prepare('SELECT ga.employee_shift_id,ga.started_at,ga.ended_at,COALESCE(ga.ended_at,'.duty_shift_end_sql('es').') AS period_end,ga.opening_meter_value,ga.closing_meter_value FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id WHERE ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 ORDER BY ga.started_at,ga.id');
     foreach($guns as $g){
         if($g['started_at']!==$shift['started_at'])csc_bad($g['gun_code'].': individual gun timing differs from cashier opening. Manual reconciliation required.',409);
         if(!duty_start_rate($db,$branch,(int)$g['fuel_type_id'],$start,[]))csc_bad($g['gun_code'].': no fuel rate for corrected opening '.$start.'.',409);
-        $hquery->execute([$g['gun_id'],$id]);$prev=null;$next=null;foreach($hquery->fetchAll(PDO::FETCH_ASSOC) as $h){if(duty_period_overlap($start,$end,$h['started_at'],$h['period_end']))csc_bad($g['gun_code'].': corrected period overlaps duty #'.$h['employee_shift_id'].' ('.$h['started_at'].' to '.($h['period_end']??'unknown').').',409);if($h['period_end']!==null&&$h['period_end']<=$start)$prev=$h;if($h['started_at']>=$end&&$next===null)$next=$h;}
+        $hquery->execute([$g['gun_id'],$id]);$prev=null;$next=null;foreach($hquery->fetchAll(PDO::FETCH_ASSOC) as $h){if($h['ended_at']===null)csc_bad($g['gun_code'].': still on open duty #'.$h['employee_shift_id'].'. Close it first.',409);if($h['started_at']===$start)csc_bad($g['gun_code'].': already used in duty #'.$h['employee_shift_id'].' for this working date and shift.',409);if($h['started_at']<$start)$prev=$h;if($h['started_at']>$start&&$next===null)$next=$h;}
         $open=(string)$g['opening_meter_value'];$min=$prev['closing_meter_value']??$prev['opening_meter_value']??null;
-        if($min!==null&&(duty_meter_compare($open,(string)$min)<0||($prev['ended_at']===$start&&$prev['closing_meter_value']!==null&&duty_meter_compare($open,(string)$min)!==0)))csc_bad($g['gun_code'].': existing opening '.$open.' conflicts with previous duty meter '.$min.'.',409);
+        if($min!==null&&(duty_meter_compare($open,(string)$min)<0||($prev['closing_meter_value']!==null&&duty_meter_compare($open,(string)$min)!==0)))csc_bad($g['gun_code'].': existing opening '.$open.' must equal the last closing reading '.$min.' (duty #'.$prev['employee_shift_id'].').',409);
         if($next&&$next['opening_meter_value']!==null&&duty_meter_compare($open,(string)$next['opening_meter_value'])>0)csc_bad($g['gun_code'].': existing opening '.$open.' exceeds next duty opening '.$next['opening_meter_value'].'.',409);
     }
     $dayId=csc_adjustment_day_id($db,$branch,$date);
@@ -253,12 +254,12 @@ function csc_change_duty_details(PDO $db,array $input,array $shift,int $branch,a
             if(!is_array($snapshot)||!empty($snapshot['adjustments']))csc_bad('The closing draft contains adjustments and must be reviewed before changing cashier or date.',409);
             $resetDraft=true;
         }
-        if($targetStart>$now)csc_bad('Updated duty start would be in the future.',409);
+        if($date>substr($now,0,10))csc_bad('Updated working date would be in the future.',409);
         csc_require_present($db,(int)$employee,$branch,$date);
-        // The selected employee must not have another overlapping operational duty.
-        $q=$db->prepare('SELECT COUNT(*) FROM employee_shifts es WHERE employee_id=? AND id<>? AND status<>3 AND started_at<? AND (COALESCE(es.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(es.ended_at,'.duty_shift_end_sql('es').')>?)');
-        $q->execute([(int)$employee,$id,$targetEnd??'9999-12-31 23:59:59',$targetStart]);
-        if((int)$q->fetchColumn()>0)csc_bad('Selected employee has another overlapping duty.',409);
+        // The selected employee must not have another open duty (matched by status, not clock time).
+        $q=$db->prepare('SELECT COUNT(*) FROM employee_shifts es WHERE employee_id=? AND id<>? AND status=1 AND ended_at IS NULL');
+        $q->execute([(int)$employee,$id]);
+        if((int)$q->fetchColumn()>0)csc_bad('Selected employee already has another open duty. Close it first.',409);
     }
 
     if($changeDate){
@@ -269,15 +270,15 @@ function csc_change_duty_details(PDO $db,array $input,array $shift,int $branch,a
         $q=$db->prepare('SELECT id,gun_id,started_at FROM gun_assignments WHERE employee_shift_id=? FOR UPDATE');
         $q->execute([$id]);
         $gunRows=$q->fetchAll(PDO::FETCH_ASSOC);
-        $conflict=$db->prepare('SELECT 1 FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id WHERE ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 AND ga.started_at<? AND (COALESCE(ga.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(ga.ended_at,'.duty_shift_end_sql('es').')>?) LIMIT 1');
+        $conflict=$db->prepare('SELECT 1 FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id WHERE ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 AND ((ga.status=1 AND ga.ended_at IS NULL) OR ga.started_at=?) LIMIT 1');
         // Use active master mapping, not its creation date, for duty-date edits.
         $mapping=$db->prepare('SELECT m.id,t.id AS valid_tank_id FROM fuel_gun_tank_mapping m JOIN fuel_guns g ON g.id=m.gun_id AND g.branch_id=? AND g.status=1 LEFT JOIN fuel_tanks t ON t.id=m.tank_id AND t.branch_id=g.branch_id AND t.fuel_type_id=g.fuel_type_id AND t.status=1 WHERE m.gun_id=? AND m.ended_at IS NULL');
         $pricing=$db->prepare('SELECT 1 FROM fuel_guns g JOIN fuel_prices fp ON fp.fuel_type_id=g.fuel_type_id AND fp.branch_id=? AND fp.effective_at<DATE_ADD(?, INTERVAL 1 DAY) AND fp.rate>0 WHERE g.id=? AND g.branch_id=? LIMIT 1');
         foreach($gunRows as $gun){
             $gunStart=(new DateTimeImmutable((string)$gun['started_at']))->modify(($delta>=0?'+':'').$delta.' days')->format('Y-m-d H:i:s');
-            if($gunStart>$now)csc_bad('Changed date would put a gun assignment in the future.',409);
-            $conflict->execute([(int)$gun['gun_id'],$id,$targetEnd??'9999-12-31 23:59:59',$gunStart]);
-            if($conflict->fetchColumn())csc_bad('Changed date overlaps a different employee assignment for a gun.',409);
+            if(substr($gunStart,0,10)>substr($now,0,10))csc_bad('Changed date would put a gun assignment in the future.',409);
+            $conflict->execute([(int)$gun['gun_id'],$id,$gunStart]);
+            if($conflict->fetchColumn())csc_bad('A gun on this duty is still on another open duty, or is already used for the new working date and shift.',409);
             $mapping->execute([$branch,(int)$gun['gun_id']]);$currentMaps=$mapping->fetchAll(PDO::FETCH_ASSOC);
             if(count($currentMaps)!==1 || $currentMaps[0]['valid_tank_id']===null)csc_bad('Each assigned gun must have exactly one active tank mapping with matching fuel type in this branch.',409);
             $pricing->execute([$branch,substr($gunStart,0,10),(int)$gun['gun_id'],$branch]);
@@ -645,23 +646,20 @@ function csc_closing_stamp(string $date,array $input,array $shift): string {
     return $end;
 }
 function csc_check_period_and_meters(PDO $db,int $branch,array $shift,string $end,array $readings): void {
-    $id=(int)$shift['id'];$start=$shift['started_at'];
-    $q=$db->prepare('SELECT es.id,es.started_at,COALESCE(es.ended_at,'.duty_shift_end_sql('es').') AS period_end FROM employee_shifts es JOIN operational_days od ON od.id=es.operational_day_id WHERE od.branch_id=? AND es.employee_id=? AND es.id<>? AND es.status<>3 AND es.started_at<? AND (COALESCE(es.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(es.ended_at,'.duty_shift_end_sql('es').')>?) ORDER BY es.started_at LIMIT 1');
-    $q->execute([$branch,$shift['employee_id'],$id,$end,$start]);if($h=$q->fetch(PDO::FETCH_ASSOC))csc_bad($shift['cashier'].': actual closing '.$end.' overlaps duty #'.$h['id'].' ('.$h['started_at'].' to '.($h['period_end']??'unknown legacy closing').').',409);
+    // Duties are linked by working date and shift; only meter continuity is checked here.
+    $id=(int)$shift['id'];
     $q=$db->prepare('SELECT ga.id,ga.gun_id,ga.started_at,ga.opening_meter_value,g.gun_code FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id AND g.branch_id=? WHERE ga.employee_shift_id=? AND ga.status=1');$q->execute([$branch,$id]);
-    $hquery=$db->prepare('SELECT ga.employee_shift_id,ga.started_at,ga.ended_at,COALESCE(ga.ended_at,'.duty_shift_end_sql('es').') AS period_end,ga.opening_meter_value,ga.closing_meter_value FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id JOIN operational_days od ON od.id=es.operational_day_id WHERE od.branch_id=? AND ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 ORDER BY ga.started_at,ga.id');
+    $hquery=$db->prepare('SELECT ga.employee_shift_id,ga.started_at,ga.ended_at,ga.status,ga.opening_meter_value,ga.closing_meter_value FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id JOIN operational_days od ON od.id=es.operational_day_id WHERE od.branch_id=? AND ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 ORDER BY ga.started_at,ga.id');
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $g){
         $name=$g['gun_code'];$open=(string)$g['opening_meter_value'];$close=(string)$readings[$g['id']]['closing'];$prev=null;$next=null;
         $hquery->execute([$branch,$g['gun_id'],$id]);
         foreach($hquery->fetchAll(PDO::FETCH_ASSOC) as $h){
-            if(duty_period_overlap($g['started_at'],$end,$h['started_at'],$h['period_end']))csc_bad($name.': actual duty '.$g['started_at'].' to '.$end.' overlaps duty #'.$h['employee_shift_id'].' ('.$h['started_at'].' to '.($h['period_end']??'unknown legacy closing').').',409);
-            if($h['period_end']!==null && $h['period_end']<=$g['started_at'] && ($prev===null||$h['period_end']>$prev['period_end']))$prev=$h;
-            if($h['started_at']>=$end && ($next===null||$h['started_at']<$next['started_at']))$next=$h;
+            if((int)$h['status']===1 && $h['ended_at']===null)csc_bad($name.': also on open duty #'.$h['employee_shift_id'].'. A gun can be on only one open duty.',409);
+            if($h['started_at']<$g['started_at'])$prev=$h;
+            if($h['started_at']>$g['started_at'] && $next===null)$next=$h;
         }
-        $min=$prev['closing_meter_value']??$prev['opening_meter_value']??null;
-        if($min!==null && duty_meter_compare($open,(string)$min)<0)csc_bad($name.': opening '.$open.' is below duty #'.$prev['employee_shift_id'].' meter '.$min.'. Correct meter history.',409);
-        if($prev && $prev['ended_at']===$g['started_at'] && $prev['closing_meter_value']!==null && duty_meter_compare($open,(string)$prev['closing_meter_value'])!==0)csc_bad($name.': opening '.$open.' must equal adjacent duty #'.$prev['employee_shift_id'].' closing '.$prev['closing_meter_value'].'.',409);
-        if($next && $next['opening_meter_value']!==null){$n=(string)$next['opening_meter_value'];if(duty_meter_compare($close,$n)>0 || ($next['started_at']===$end && duty_meter_compare($close,$n)!==0))csc_bad($name.': closing '.$close.' conflicts with next duty #'.$next['employee_shift_id'].' opening '.$n.' at '.$next['started_at'].'. Correct the actual readings.',409);}
+        if($prev && $prev['closing_meter_value']!==null && duty_meter_compare($open,(string)$prev['closing_meter_value'])!==0)csc_bad($name.': opening '.$open.' must equal the last closing reading '.$prev['closing_meter_value'].' (duty #'.$prev['employee_shift_id'].').',409);
+        if($next && $next['opening_meter_value']!==null && duty_meter_compare($close,(string)$next['opening_meter_value'])!==0)csc_bad($name.': closing '.$close.' must equal the opening '.$next['opening_meter_value'].' of the next duty #'.$next['employee_shift_id'].'.',409);
     }
 }
 /** A duty's physical end is not the deadline for recording its settlement.
@@ -671,13 +669,8 @@ function csc_check_period_and_meters(PDO $db,int $branch,array $shift,string $en
  */
 function csc_check_end_activity(PDO $db,int $branch,array $shift,string $end): void {
     $id=(int)$shift['id'];$startDate=(string)$shift['business_date'];$endDate=substr($end,0,10);
-    $physicalChecks=[
-      'Gun meter reading'=> 'SELECT gr.id,gr.read_at AS stamp FROM gun_readings gr JOIN gun_assignments ga ON ga.id=gr.assignment_id WHERE ga.employee_shift_id=? AND gr.read_at>? ORDER BY gr.read_at LIMIT 1',
-      'Credit issue'=> 'SELECT ii.id,ii.issued_at AS stamp FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id WHERE ga.employee_shift_id=? AND ii.status=1 AND ii.issued_at>? ORDER BY ii.issued_at LIMIT 1'];
-    foreach($physicalChecks as $label=>$sql){
-        $q=$db->prepare($sql);$q->execute([$id,$end]);$row=$q->fetch(PDO::FETCH_ASSOC);
-        if($row)csc_bad($label.' #'.$row['id'].' is recorded at '.$row['stamp'].', after physical shift closing '.$end.'. Review the fuel activity or correct the duty shift. No settlement date needs to be changed for this error.',409);
-    }
+    // Gun readings and credit slips belong to this duty through their gun assignment; their clock
+    // time is not compared with the shift end.
     // Operational day is authoritative for linked financial documents. A receipt
     // can be entered after shift end (or on a later submission date) without
     // changing the physical fuel period or the saved financial timestamp.
@@ -717,18 +710,19 @@ function csc_reopen_completed(PDO $db,array $access,int $branch,int $company,int
     if(($input['previous_end']??null)!==$shift['ended_at'] || !is_string($input['revision']??null) || !hash_equals(hash('sha256',(string)$closed['closing_json'].'|'.$closed['closed_at']),$input['revision']))csc_bad('Duty #'.$id.' changed since you reviewed it. Reload Duty History.',409);
     $q=$db->prepare('SELECT od.business_date FROM operational_days od LEFT JOIN day_closings dc ON dc.operational_day_id=od.id AND dc.status=1 WHERE od.branch_id=? AND od.business_date>=? AND (od.status<>1 OR dc.id IS NOT NULL) ORDER BY od.business_date LIMIT 1 FOR UPDATE');
     $q->execute([$branch,$shift['business_date']]);$locked=$q->fetchColumn();if($locked)csc_bad('Duty #'.$id.' cannot be reopened: business day '.$locked.' is locked. Review downstream DSR and reopen it using the authorized workflow first.',409);
-    $q=$db->prepare('SELECT id,started_at,ended_at FROM employee_shifts es WHERE employee_id=? AND id<>? AND status<>3 AND started_at<? AND (COALESCE(es.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(es.ended_at,'.duty_shift_end_sql('es').')>?) ORDER BY started_at LIMIT 1 FOR UPDATE');
-    $q->execute([(int)$shift['employee_id'],$id,$shift['ended_at'],$shift['started_at']]);$other=$q->fetch(PDO::FETCH_ASSOC);
-    if($other)csc_bad($shift['cashier'].' has a later or overlapping duty #'.$other['id'].' starting '.$other['started_at'].'. Reopening duty #'.$id.' would corrupt duty history.',409);
+    // Only open duties block a reopen; later closed duties stay valid (meter continuity is rechecked at closing).
+    $q=$db->prepare('SELECT id,started_at FROM employee_shifts es WHERE employee_id=? AND id<>? AND status=1 AND ended_at IS NULL ORDER BY started_at LIMIT 1 FOR UPDATE');
+    $q->execute([(int)$shift['employee_id'],$id]);$other=$q->fetch(PDO::FETCH_ASSOC);
+    if($other)csc_bad($shift['cashier'].' still has open duty #'.$other['id'].'. Close it before reopening duty #'.$id.'.',409);
     $q=$db->prepare('SELECT ga.*,g.gun_code FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id AND g.branch_id=? WHERE ga.employee_shift_id=? FOR UPDATE');$q->execute([$branch,$id]);$guns=$q->fetchAll(PDO::FETCH_ASSOC);
     if(!$guns)csc_bad('Duty #'.$id.' has no gun assignments. Manual reconciliation required.',409);
     $snapshot=json_decode((string)$closed['closing_json'],true,512,JSON_THROW_ON_ERROR);
     if(!is_array($snapshot['readings']??null)||!is_array($snapshot['tenders']??null)||!is_array($snapshot['summary']??null))csc_bad('Final closing snapshot is incomplete. Manual reconciliation required.',409);
     foreach($guns as $g){
         if((int)$g['status']!==2||$g['ended_at']!==$shift['ended_at']||$g['closing_meter_value']===null||!isset($snapshot['readings'][$g['id']]['closing'])||csc_num($g['closing_meter_value'],'saved meter',3)!==csc_num($snapshot['readings'][$g['id']]['closing'],'snapshot meter',3))csc_bad($g['gun_code'].': finalized meter records do not match the closing snapshot. Manual reconciliation required.',409);
-        $q=$db->prepare('SELECT ga.employee_shift_id,ga.started_at,ga.ended_at FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id WHERE ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 AND ga.started_at<? AND (COALESCE(ga.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(ga.ended_at,'.duty_shift_end_sql('es').')>?) ORDER BY ga.started_at LIMIT 1 FOR UPDATE');
-        $q->execute([(int)$g['gun_id'],$id,$shift['ended_at'],$g['started_at']]);$other=$q->fetch(PDO::FETCH_ASSOC);
-        if($other)csc_bad($g['gun_code'].' has a later or overlapping duty #'.$other['employee_shift_id'].' starting '.$other['started_at'].'. Cannot reopen duty #'.$id.'.',409);
+        $q=$db->prepare('SELECT ga.employee_shift_id,ga.started_at FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id WHERE ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 AND ga.status=1 AND ga.ended_at IS NULL LIMIT 1 FOR UPDATE');
+        $q->execute([(int)$g['gun_id'],$id]);$other=$q->fetch(PDO::FETCH_ASSOC);
+        if($other)csc_bad($g['gun_code'].' is on open duty #'.$other['employee_shift_id'].'. Close it before reopening duty #'.$id.'.',409);
     }
     $byId=array_column($methods,null,'id');$expected=[];
     foreach($snapshot['tenders'] as $methodId=>$amount){$value=csc_num($amount,'saved tender');if((float)$value<=0)continue;
