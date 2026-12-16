@@ -868,7 +868,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    option($('scHeaderShift'),(opts.shifts||[]).map(x=>[x.shift_name,x.id]));
  }
  function headerPeriod(){const d=$('scHeaderDate').value,w=(state.data?.edit_options?.shifts||[]).find(x=>Number(x.id)===Number($('scHeaderShift').value));if(!w||!/^\d{4}-\d{2}-\d{2}$/.test(d)||!w.start_time||!w.end_time)return null;const sec=t=>String(t).length===5?t+':00':String(t);const st=sec(w.start_time),et=sec(w.end_time);if(st===et)return null;let ed=d;if(et<st){const dt=new Date(d+'T00:00:00Z');dt.setUTCDate(dt.getUTCDate()+1);ed=dt.toISOString().slice(0,10);}return {start:d+' '+st,end:ed+' '+et,date:d};}
- function legacyReceiptReview(){const period=headerPeriod(),s=state.data?.shift;if(!period||!s||!state.data.retime_editable||state.headerField==='mobile'||Number($('scHeaderEmployee').value)!==Number(s.employee_id))return [];
+ function legacyReceiptReview(){const period=headerPeriod(),s=state.data?.shift;if(!period||!s||!state.data.retime_editable||state.headerField==='mobile')return [];
    if(period.start===s.started_at&&period.end===s.shift_end_at&&Number($('scHeaderShift').value)===Number(s.work_shift_id))return [];
    return (state.data.finances.adjustments||[]).filter(r=>r.adjustment_kind==='cash_handover'&&(!r.transaction_date||r.transaction_date<period.date||r.transaction_date>period.end.slice(0,10)));}
  function renderLegacyReceiptReview(){const rows=legacyReceiptReview(),box=$('scLegacyReceiptReview'),list=$('scLegacyReceiptList');box.hidden=!rows.length;list.replaceChildren();$('scLegacyReceiptConfirm').checked=false;const p=headerPeriod();if(rows.length){list.append(mk('div','mb-1','Corrected period: '+p.start+' to '+p.end));for(const r of rows)list.append(mk('div','mb-1','Receipt #'+r.id+' · '+money(r.amount)+' · saved '+(r.operational_stamp||'unknown')+' · working date '+(r.transaction_date||'unknown')));}}
@@ -897,7 +897,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
      $('scHeaderRule').hidden=false;
    $('scHeaderRule').textContent=locked
        ?(state.data.retime_editable?'Cashier is locked, but you may correct the working date and shift. Review any old receipt timestamps together with the corrected duty.':(state.data.retime_reason||'Posted entries must be reconciled before retiming.'))
-       :'Date/shift corrections use the configured shift timings. Change the cashier separately; Present attendance and an open business day are required.';
+       :'Cashier, duty date and shift can be changed together in one save. Date/shift use the configured shift timings. The cashier must be marked Present on the new date, and the business day must be open.';
      if(field==='shift')$('scHeaderShift').focus();
    }
    renderLegacyReceiptReview();modal('scHeaderEditModal').show();
@@ -935,7 +935,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
      data={employee_id:employeeId,work_shift_id:shiftId,business_date:date,reason};
      before=[s.name,formatDutyDate(s.date),s.shift_name].join(' | ');
      after=[employee.name,formatDutyDate(date),work.shift_name].join(' | ');
-     if(state.data.retime_editable && employeeId===Number(s.employee_id)){
+     if(state.data.retime_editable){
        const start=date+' '+(String(work.start_time).length===5?work.start_time+':00':work.start_time);
        if(date!==s.date||shiftId!==Number(s.work_shift_id)||start!==s.started_at||!s.shift_end_at){data.reset_shift_timing=true;before+=' | '+s.started_at;after+=' | '+start+' (shift master)';}
      }
