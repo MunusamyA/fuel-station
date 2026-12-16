@@ -16,7 +16,7 @@
     <div class="modal-body"><p class="small text-secondary" id="dipAdjustmentHint"></p><div class="row g-3">
       <div class="col-md-6"><label class="form-label fw-semibold" for="dipAdjTank">Tank *</label><select class="form-select" id="dipAdjTank" required></select></div>
       <div class="col-md-6"><label class="form-label fw-semibold" for="dipAdjStaff">Staff *</label><select class="form-select" id="dipAdjStaff" required></select></div>
-      <div class="col-md-6"><label class="form-label fw-semibold" for="dipAdjQty">Quantity (L) *</label><input type="number" class="form-control" id="dipAdjQty" min="0.001" step="0.001" required></div>
+      <div class="col-md-6"><label class="form-label fw-semibold" for="dipAdjQty">Quantity (L) *</label><input type="text" inputmode="decimal" data-validation="number" class="form-control" id="dipAdjQty" min="0.001" step="0.001" required></div>
       <div class="col-md-6"><label class="form-label fw-semibold" for="dipAdjReason">Reason / Note *</label><input type="text" class="form-control" id="dipAdjReason" maxlength="250" required placeholder="Why is stock changing?"></div>
       <div id="dipAdjustmentPreview" class="alert alert-light border small mt-3 mb-0" aria-live="polite">Select a tank to preview the calculated stock after adjustment.</div>
     </div></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-success" type="submit" id="dipAdjSave"><i data-lucide="check"></i> Save Adjustment</button></div>

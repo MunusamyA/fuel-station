@@ -85,7 +85,7 @@ $pageTitle='Bunk Guns';
  function icon(name){const i=document.createElement('i');i.dataset.lucide=name;return i;}
  function makeButton(label,cls,ic){const b=document.createElement('button');b.type='button';b.className=cls;if(ic)b.appendChild(icon(ic));if(label){const s=document.createElement('span');s.textContent=' '+label;b.appendChild(s);}return b;}
  function selection(options,current,cls){const s=document.createElement('select');s.className=cls;for(const x of options){const o=document.createElement('option');o.value=String(x.value);o.textContent=x.label;if(String(x.value)===String(current))o.selected=true;s.appendChild(o);}return s;}
- function input(type,cls,value,attrs={}){const f=document.createElement('input');f.type=type;f.className=cls;f.value=String(value??'');for(const [key,v] of Object.entries(attrs))f.setAttribute(key,String(v));return f;}
+ function input(type,cls,value,attrs={}){const f=document.createElement('input');f.type=type==='number'?'text':type;if(type==='number'){f.inputMode='decimal';f.setAttribute('data-validation','number');}f.className=cls;f.value=String(value??'');for(const [key,v] of Object.entries(attrs))f.setAttribute(key,String(v));return f;}
  function setBusy(on){state.busy=!!on;syncButtons();}
  function syncButtons(){
    el('bgAddButton').disabled=state.busy||!can(2)||state.fuels.length===0;

@@ -198,7 +198,7 @@ $common='assets/img/common/';
  }
  function node(tag,cls='',text=''){const x=document.createElement(tag);if(cls)x.className=cls;if(text)x.textContent=text;return x;}
  function select(name,items,placeholder){const s=node('select','form-select form-select-sm');s.dataset.field=name;s.append(new Option(placeholder||'Select',''));for(const x of items)option(s,x.method_name||x.name,x.id);return s;}
- function input(name,kind='text',placeholder=''){const i=node('input','form-control form-control-sm');i.dataset.field=name;i.type=kind;i.placeholder=placeholder;return i;}
+ function input(name,kind='text',placeholder=''){const i=node('input','form-control form-control-sm');i.dataset.field=name;i.type=kind==='number'?'text':kind;if(kind==='number'){i.inputMode='decimal';i.setAttribute('data-validation','number');}i.placeholder=placeholder;return i;}
  function details(tr){
   const slot=tr.querySelector('[data-ai-mode-details]');slot.replaceChildren();
   const method=S.methods.find(m=>String(m.id)===tr.querySelector('[data-field="method_id"]').value);

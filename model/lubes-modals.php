@@ -48,12 +48,12 @@
 <div class="row row-cols-1 row-cols-md-2 g-3">
 <div class="col"><label class="form-label" for="lubeName">Lubes Name *</label><input class="form-control" id="lubeName" name="name" maxlength="190" required></div>
 <div class="col"><label class="form-label" for="lubeCode">Product Code</label><input class="form-control" id="lubeCode" name="product_code" maxlength="60" placeholder="Generated if blank"></div>
-<div class="col"><label class="form-label" for="lubeMrp">Selling Price (MRP) *</label><input class="form-control" id="lubeMrp" name="mrp" type="number" min="0" step="0.01" required></div>
-<div class="col"><label class="form-label" for="lubeGst">GST % *</label><input class="form-control" id="lubeGst" name="gst_rate" type="number" min="0" max="100" step="0.01" value="18" required></div>
+<div class="col"><label class="form-label" for="lubeMrp">Selling Price (MRP) *</label><input class="form-control" id="lubeMrp" name="mrp" type="text" inputmode="decimal" data-validation="number" min="0" step="0.01" required></div>
+<div class="col"><label class="form-label" for="lubeGst">GST % *</label><input class="form-control" id="lubeGst" name="gst_rate" type="text" inputmode="decimal" data-validation="number" min="0" max="100" step="0.01" value="18" required></div>
 <div class="col"><label class="form-label" for="lubeType">Type</label><select class="form-select" id="lubeType" name="product_type"><option value="1">Lube</option><option value="2">Other</option></select></div>
 <div class="col"><label class="form-label" for="lubeUnit">Selling Unit</label><select class="form-select" id="lubeUnit" name="unit"><option value="Pieces">Pieces</option><option value="Bottles">Bottles</option><option value="Litres">Litres</option></select></div>
 <div class="col"><label class="form-label" for="lubeHsn">HSN Code</label><input class="form-control" id="lubeHsn" name="hsn_code" maxlength="12" inputmode="numeric"></div>
-<div class="col"><label class="form-label" for="lubeBox">Pieces per Box</label><input class="form-control" id="lubeBox" name="pieces_per_box" type="number" min="1" step="1" value="1"></div>
+<div class="col"><label class="form-label" for="lubeBox">Pieces per Box</label><input class="form-control" id="lubeBox" name="pieces_per_box" type="text" inputmode="numeric" data-validation="number" min="1" step="1" value="1"></div>
 <div class="col"><label class="form-label" for="lubePhoto">Product Photo (JPG / PNG / WebP, max 2 MB)</label><input class="form-control" id="lubePhoto" name="photo" type="file" accept="image/jpeg,image/png,image/webp"></div>
 <div class="col d-flex align-items-center"><img id="lubePhotoPreview" alt="Product preview" width="74" height="74" class="rounded border object-fit-contain" hidden></div>
 </div></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit"><i data-lucide="save"></i> Save Lube</button></div></form></div></div></div>

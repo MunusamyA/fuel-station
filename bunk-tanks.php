@@ -115,7 +115,7 @@ $pageTitle='Bunk Tanks';
  }
  function makeCell(value){const td=document.createElement('td');td.textContent=text(value);return td;}
  function makeInput(type,cls,value,attrs={}){
-   const input=document.createElement('input');input.type=type;input.className=cls;input.value=text(value);
+   const input=document.createElement('input');input.type=type==='number'?'text':type;if(type==='number'){input.inputMode='decimal';input.setAttribute('data-validation','number');}input.className=cls;input.value=text(value);
    for(const [key,val] of Object.entries(attrs))input.setAttribute(key,String(val));return input;
  }
  function makeSelect(cls,options,current){

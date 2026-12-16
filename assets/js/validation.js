@@ -2,6 +2,22 @@
         "use strict";
 
         /*
+        * Numeric text inputs: use <input type="text" inputmode="decimal" data-validation="number">.
+        * Decimal places come from data-decimal-places, otherwise from the step attribute
+        * (step="0.001" -> 3 places, step="1" or no step -> whole numbers). min / max are enforced
+        * on change, and a min >= 0 blocks the minus sign. Fields added later are bound automatically.
+        * Load with <script src="assets/js/validation.js" data-numeric-only></script> to bind only
+        * numeric fields (no required-field or form handling).
+        */
+        var currentScript = document.currentScript;
+        var numericOnly = !!(currentScript && currentScript.hasAttribute("data-numeric-only"));
+        if (window.Validation) {
+            if (numericOnly) window.Validation.bindNumber(document);
+            else window.Validation.init(document);
+            return;
+        }
+
+        /*
         * Custom messages:
         * Validation.setMessages({ required: "Please complete this field." });
         * Validation.validateForm(form, { required: "Please complete this field." });
@@ -16,6 +32,7 @@
             gst: /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/,
             pincode: /^[1-9][0-9]{5}$/,
             integer: /^-?[0-9]+$/,
+            number: /^-?[0-9.]*$/,
             decimal: /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/,
             password: /^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,}$/
         };
@@ -29,6 +46,7 @@
             gst: "Enter a valid GST number.",
             pincode: "Enter a valid 6-digit pincode.",
             integer: "Enter a valid whole number.",
+            number: "Enter a valid number.",
             decimal: "Enter a valid decimal number.",
             password: "Use 8+ characters with uppercase, lowercase, number and special character.",
             regex: "Enter a valid value."
@@ -194,6 +212,38 @@
             return formatted.slice(0, 15);
         }
 
+        function numberPlaces(field) {
+            var attr = field.getAttribute("data-decimal-places");
+            if (attr !== null && attr !== "") {
+                var n = Number(attr);
+                return Number.isInteger(n) && n >= 0 ? Math.min(n, 8) : 2;
+            }
+            var step = String(field.getAttribute("step") || "");
+            if (step === "" || step === "any") return step === "any" ? 3 : 0;
+            var dot = step.indexOf(".");
+            return dot === -1 ? 0 : Math.min(step.length - dot - 1, 8);
+        }
+
+        function numberBound(field, name) {
+            var raw = field.getAttribute(name);
+            if (raw === null || raw === "") return null;
+            var n = Number(raw);
+            return Number.isFinite(n) ? n : null;
+        }
+
+        function numberAllowsNegative(field) {
+            var min = numberBound(field, "min");
+            return min === null || min < 0;
+        }
+
+        function numberRangeMessage(field, value) {
+            var n = Number(value), min = numberBound(field, "min"), max = numberBound(field, "max");
+            if (!Number.isFinite(n)) return MESSAGES.number;
+            if (min !== null && n < min) return "Enter a value of " + min + " or more.";
+            if (max !== null && n > max) return "Enter a value of " + max + " or less.";
+            return "";
+        }
+
         function decimalPlaces(field) {
             var places = Number(field.getAttribute("data-decimal-places") || 2);
             if (!Number.isInteger(places) || places < 0) places = 2;
@@ -213,6 +263,13 @@
 
         function valueForRule(rule, value, field) {
             if (rule === "aadhaar") return value.replace(/\s/g, "");
+            if (rule === "number") {
+                var np = numberPlaces(field);
+                var numberPattern = np === 0
+                    ? /^-?[0-9]+$/
+                    : new RegExp("^-?(?:[0-9]+(?:\\.[0-9]{1," + np + "})?|\\.[0-9]{1," + np + "})$");
+                return numberPattern.test(value) ? value : "__INVALID_NUMBER__";
+            }
             if (rule === "decimal") {
                 var places = decimalPlaces(field);
                 var decimalPattern = places === 0
@@ -322,6 +379,14 @@
                 }
             }
 
+            if (rules.indexOf("number") !== -1) {
+                var rangeMessage = numberRangeMessage(field, value);
+                if (rangeMessage) {
+                    if (!silent) showError(field, rangeMessage);
+                    return false;
+                }
+            }
+
             var customRegex = field.getAttribute("data-regex");
             if (customRegex) {
                 try {
@@ -369,6 +434,13 @@
                 !(/[0-9]/.test(key) || (key === "-" && event.target.selectionStart === 0 &&
                     value.indexOf("-") === -1))) {
                 event.preventDefault();
+            }
+            if (rules.indexOf("number") !== -1) {
+                var places = numberPlaces(event.target);
+                var okKey = /[0-9]/.test(key) ||
+                    (key === "." && places > 0 && value.indexOf(".") === -1) ||
+                    (key === "-" && numberAllowsNegative(event.target) && (event.target.selectionStart || 0) === 0 && value.indexOf("-") === -1);
+                if (!okKey) event.preventDefault();
             }
             if (rules.indexOf("decimal") !== -1) {
                 if (!/[0-9.-]/.test(key) || (key === "." && value.indexOf(".") !== -1) ||
@@ -419,6 +491,10 @@
             if (rules.indexOf("gst") !== -1) value = formatGst(value);
             if (rules.indexOf("integer") !== -1) value = value.replace(/(?!^-)[^0-9]/g, "");
             if (rules.indexOf("decimal") !== -1) value = formatDecimal(value, decimalPlaces(field));
+            if (rules.indexOf("number") !== -1) {
+                value = formatDecimal(value, numberPlaces(field));
+                if (!numberAllowsNegative(field)) value = value.replace(/-/g, "");
+            }
             field.value = value;
             if (value !== "" && rules.indexOf("password") !== -1) validateField(field, false);
             else if (value !== "") validateField(field, true);
@@ -497,7 +573,42 @@
             return true;
         }
 
+        function bindNumber(root) {
+            root = root || document;
+            var list = [];
+            if (root.nodeType === 1 && root.matches && root.matches('[data-validation~="number"]')) list.push(root);
+            if (root.querySelectorAll) {
+                Array.prototype.push.apply(list, root.querySelectorAll('[data-validation~="number"]'));
+            }
+            list.forEach(function (field) {
+                if (field.getAttribute("data-number-bound") === "1") return;
+                field.setAttribute("data-number-bound", "1");
+                if (!field.getAttribute("inputmode")) field.setAttribute("inputmode", numberPlaces(field) > 0 ? "decimal" : "numeric");
+                if (field.getAttribute("data-validation-bound") === "1") return;
+                field.setAttribute("data-validation-bound", "1");
+                field.addEventListener("keydown", restrictKeydown);
+                field.addEventListener("input", sanitizeInput);
+                field.addEventListener("change", function () {
+                    if (String(field.value || "").trim() !== "") validateField(field, false);
+                    else clearError(field);
+                });
+            });
+        }
+
+        function watchNumbers() {
+            if (!window.MutationObserver || !document.body || window.__validationObserver) return;
+            window.__validationObserver = new MutationObserver(function (records) {
+                records.forEach(function (record) {
+                    Array.prototype.forEach.call(record.addedNodes, function (node) {
+                        if (node.nodeType === 1) bindNumber(node);
+                    });
+                });
+            });
+            window.__validationObserver.observe(document.body, { childList: true, subtree: true });
+        }
+
         function init(root, messages) {
+            bindNumber(root || document);
             root = root || document;
             if (messages) setMessages(messages);
             var fields = root.querySelectorAll("[data-validation], [data-regex], [required]");
@@ -552,6 +663,7 @@
 
         window.Validation = {
             init: init,
+            bindNumber: bindNumber,
             validateField: validateField,
             validateForm: validateForm,
             formatField: sanitizeField,
@@ -564,9 +676,13 @@
             messages: MESSAGES
         };
 
+        function start() {
+            if (numericOnly) bindNumber(document); else init(document);
+            watchNumbers();
+        }
         if (document.readyState === "loading") {
-            document.addEventListener("DOMContentLoaded", function () { init(document); });
+            document.addEventListener("DOMContentLoaded", start);
         } else {
-            init(document);
+            start();
         }
     })(window, document);

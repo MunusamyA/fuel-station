@@ -87,7 +87,7 @@ $hasCustomers=is_file(__DIR__.'/credit-customers.php');
 <div class="row g-3 align-items-end mb-3">
 <div class="col-md-3 cs-visual-field"><label class="form-label" for="csEntryDate">Business Date *</label><div class="cs-visual-control"><img src="assets/img/credit-slips-ui/calendar.webp" alt="" aria-hidden="true"><input type="date" class="form-control" id="csEntryDate" required readonly></div></div>
 <div class="col-md-4 cs-visual-field" id="csDefaultGroupArea"><label class="form-label" for="csDefaultGroup">Customer Wise — Credit Account</label><div class="cs-visual-control"><img src="assets/img/credit-slips-ui/customers.webp" alt="" aria-hidden="true"><select class="form-select" id="csDefaultGroup"><option value="">Select Customer</option></select></div></div>
-<div class="col-md-3"><label for="csRowCount" class="form-label">No. of Credit Slips *</label><input id="csRowCount" class="form-control" type="number" min="1" max="50" value="10"></div><div class="col-md-2"><button type="button" id="csGenerate" class="btn btn-success w-100">Submit</button></div></div><div id="csEditor" hidden><div class="d-flex flex-wrap gap-3 mb-3">
+<div class="col-md-3"><label for="csRowCount" class="form-label">No. of Credit Slips *</label><input id="csRowCount" class="form-control" type="text" inputmode="numeric" data-validation="number" min="1" max="50" value="10"></div><div class="col-md-2"><button type="button" id="csGenerate" class="btn btn-success w-100">Submit</button></div></div><div id="csEditor" hidden><div class="d-flex flex-wrap gap-3 mb-3">
 <label class="form-check"><input class="form-check-input" type="checkbox" id="csManualSlip"><span class="form-check-label">Manual Slip No</span></label>
 <label class="form-check"><input class="form-check-input" type="checkbox" id="csVehicleToggle" checked><span class="form-check-label">Vehicle No</span></label>
 <label class="form-check"><input class="form-check-input" type="checkbox" id="csNotesToggle"><span class="form-check-label">Notes</span></label>
@@ -182,7 +182,7 @@ const tr=document.createElement('tr');tr.innerHTML=`
 <td><input class="form-control form-control-sm cs-quantity" inputmode="decimal" placeholder="0.000"></td>
 <td><input class="form-control form-control-sm cs-amount" inputmode="decimal" placeholder="0.00"></td>
 <td><input class="form-control form-control-sm cs-vehicle" maxlength="30" list="csVehicleList"></td>
-<td><input class="form-control form-control-sm cs-cash" inputmode="decimal" value="0.00"></td>
+<td><input class="form-control form-control-sm cs-cash" inputmode="decimal" value="" placeholder="0" data-validation="number" step="0.01" min="0"></td>
 <td><input class="form-control form-control-sm cs-driver" maxlength="150"></td>
 <td class="text-center"><input type="checkbox" class="form-check-input cs-personal" aria-label="Personal credit slip"></td>
 <td><input class="form-control form-control-sm cs-notes" maxlength="255"></td>
@@ -534,7 +534,7 @@ function tempInitNew(){
  if(!temp.allowed.includes(2)||!temp.dayOpen)return;
  $('csTempNewForm').reset();$('csTempDate').value=temp.businessDate;
  fill('csTempCashier',temp.employees.map(e=>({value:e.id,text:e.name})),'Select Cashier');
- $('csTempReceived').value='0.00';tempMethodOptions('csTempMethod');tempReceivedToggle();
+ $('csTempReceived').value='';tempMethodOptions('csTempMethod');tempReceivedToggle();
  tempChild('csTempNewModal');
 }
 function tempInitReceive(id){

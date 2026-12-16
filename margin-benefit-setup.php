@@ -86,7 +86,7 @@ $pageTitle='Margin/Benefit Setup';
      const serial=document.createElement('td');serial.textContent=String(index+1);
      const name=document.createElement('td');name.className='fw-semibold';name.textContent=String(fuel.name);
      const amountCell=document.createElement('td');
-     const input=document.createElement('input');input.type='number';input.min='0';input.max='999999.9999';
+     const input=document.createElement('input');input.type='text';input.inputMode='decimal';input.setAttribute('data-validation','number');input.min='0';input.max='999999.9999';
      input.step='0.0001';input.required=true;input.inputMode='decimal';input.className='form-control fmb-margin';
      input.value=String(fuel.margin_amount??'0.0000');input.setAttribute('aria-label','Margin amount for '+fuel.name);
      amountCell.append(input);tr.append(serial,name,amountCell);rows.append(tr);

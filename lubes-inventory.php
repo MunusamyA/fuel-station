@@ -170,7 +170,7 @@ document.addEventListener('DOMContentLoaded',function(){
    }
  }
  function item(ref){return items.find(function(p){return p.ref===ref;});}
- function bulkRow(i){var tr=document.createElement('tr');tr.innerHTML='<td>'+i+'</td><td><input class="form-control" maxlength="190" placeholder="Lube name" data-name></td><td><input class="form-control" min="0" step="0.01" type="number" placeholder="MRP" data-mrp></td>';E('lubeBulkRows').appendChild(tr);}
+ function bulkRow(i){var tr=document.createElement('tr');tr.innerHTML='<td>'+i+'</td><td><input class="form-control" maxlength="190" placeholder="Lube name" data-name></td><td><input class="form-control" min="0" step="0.01" type="text" inputmode="decimal" data-validation="number" placeholder="MRP" data-mrp></td>';E('lubeBulkRows').appendChild(tr);}
  function resetBulk(){E('lubeBulkRows').innerHTML='';for(var i=1;i<=10;i++)bulkRow(i);}
  E('lubeQuickAddButton').addEventListener('click',function(){openEdit('');});
  E('lubeBulkButton').addEventListener('click',function(){resetBulk();modalOpen(m.bulk);});
@@ -201,7 +201,7 @@ document.addEventListener('DOMContentLoaded',function(){
   E('lubeTransferFromHeader').textContent=from===1?'Godown Stock':'Table Stock';E('lubeTransferToHeader').textContent=from===1?'Table Stock':'Godown Stock';
   E('lubeTransferRows').innerHTML='';items.filter(function(p){return p.status===1;}).forEach(function(p,i){var tr=document.createElement('tr');tr.dataset.ref=p.ref;
     var parts=[String(i+1),html(p.name)+'<div class="muted small">'+html(p.code)+'</div>',nfmt(from===1?p.godown:p.table_stock),nfmt(from===1?p.table_stock:p.godown)];
-    tr.innerHTML=parts.map(function(part){return '<td>'+part+'</td>';}).join('')+'<td><input class="form-control" type="number" min="0" step="0.001" max="'+(from===1?p.godown:p.table_stock)+'" placeholder="Qty" data-transfer-qty></td>';
+    tr.innerHTML=parts.map(function(part){return '<td>'+part+'</td>';}).join('')+'<td><input class="form-control" type="text" inputmode="decimal" data-validation="number" min="0" step="0.001" max="'+(from===1?p.godown:p.table_stock)+'" placeholder="Qty" data-transfer-qty></td>';
     E('lubeTransferRows').appendChild(tr);
   });modalOpen(m.transfer);
  }
@@ -218,13 +218,13 @@ document.addEventListener('DOMContentLoaded',function(){
    var tr=document.createElement('tr'); tr.dataset.ref=p.ref;
    tr.innerHTML='<td>'+(index+1)+'</td>'+
      '<td><input class="form-control" data-bu="name" maxlength="150" required></td>'+
-     '<td><input class="form-control" data-bu="mrp" type="number" min="0" step="0.01" required></td>'+
-     '<td><input class="form-control" data-bu="gst_rate" type="number" min="0" max="100" step="0.01" required></td>'+
+     '<td><input class="form-control" data-bu="mrp" type="text" inputmode="decimal" data-validation="number" min="0" step="0.01" required></td>'+
+     '<td><input class="form-control" data-bu="gst_rate" type="text" inputmode="decimal" data-validation="number" min="0" max="100" step="0.01" required></td>'+
      '<td><select class="form-select" data-bu="unit"><option value="Pieces">Pieces</option><option value="Bottles">Bottles</option><option value="Litres">Litres</option></select></td>'+
      '<td><select class="form-select" data-bu="product_type"><option value="1">Lube</option><option value="2">Other</option></select></td>'+
      '<td><input class="form-control" data-bu="hsn_code" maxlength="12" inputmode="numeric"></td>'+
      '<td><input class="form-control" data-bu="product_code" maxlength="60" required></td>'+
-     '<td><input class="form-control" data-bu="pieces_per_box" type="number" min="1" step="1" required></td>';
+     '<td><input class="form-control" data-bu="pieces_per_box" type="text" inputmode="numeric" data-validation="number" min="1" step="1" required></td>';
    var values={name:p.name,mrp:Number(p.mrp).toFixed(2),gst_rate:Number(p.gst_rate).toFixed(2),
      unit:p.unit,product_type:String(p.product_type),hsn_code:p.hsn_code||'',product_code:p.code,
      pieces_per_box:String(p.pieces_per_box)};
@@ -316,10 +316,10 @@ document.addEventListener('DOMContentLoaded',function(){
    purchaseProducts().forEach(function(p){options+='<option value="'+html(p.ref)+'">'+html(p.name)+' · '+html(p.code)+'</option>';});
    tr.innerHTML='<td data-line-no>'+(index+1)+'</td>'+
      '<td><select class="form-select" data-purchase-product>'+options+'</select><div data-purchase-box class="small muted"></div></td>'+
-     '<td><input class="form-control" data-purchase-value="boxes" type="number" min="0" step="1" value="0"></td>'+
-     '<td><input class="form-control" data-purchase-value="pieces" type="number" min="0" step="0.001" value="0"></td>'+
-     '<td><input class="form-control" data-purchase-value="rate" type="number" min="0" step="0.0001" placeholder="0.00"></td>'+
-     '<td><input class="form-control" data-purchase-value="discount" type="number" min="0" step="0.01" value="0"></td>'+
+     '<td><input class="form-control" data-purchase-value="boxes" type="text" inputmode="numeric" data-validation="number" min="0" step="1" value="" placeholder="0"></td>'+
+     '<td><input class="form-control" data-purchase-value="pieces" type="text" inputmode="decimal" data-validation="number" min="0" step="0.001" value="" placeholder="0"></td>'+
+     '<td><input class="form-control" data-purchase-value="rate" type="text" inputmode="decimal" data-validation="number" min="0" step="0.0001" placeholder="0.00"></td>'+
+     '<td><input class="form-control" data-purchase-value="discount" type="text" inputmode="decimal" data-validation="number" min="0" step="0.01" value="" placeholder="0"></td>'+
      '<td data-purchase-taxable>₹0.00</td><td data-purchase-cgst>₹0.00</td><td data-purchase-sgst>₹0.00</td><td data-purchase-total>₹0.00</td>'+
      '<td><button class="btn btn-outline-secondary btn-sm" type="button" data-remove-purchase aria-label="Remove row"><i data-lucide="x"></i></button></td>';
    holder.appendChild(tr);

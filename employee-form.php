@@ -420,7 +420,7 @@ $pageTitle = 'Employee Form';
                             </div></div>
                             <div class="col"><div class="field">
                                 <label class="form-label" id="salaryAmountLabel" for="salaryAmount">Fixed Salary (₹ / month)</label>
-                                <input class="form-control" type="number" inputmode="decimal" id="salaryAmount"
+                                <input class="form-control" type="text" data-validation="number" inputmode="decimal" id="salaryAmount"
                                     name="salary_amount" min="0" max="9999999999.99" step="0.01" placeholder="0.00">
                             </div></div>
                             <div class="col" id="incentiveField"><div class="field">
@@ -433,7 +433,7 @@ $pageTitle = 'Employee Form';
                             <div class="col" id="bataField"><div class="field">
                                 <label class="form-label" for="bataPerDuty">Bata Per Duty (₹) <span class="text-danger">*</span></label>
                                 <input class="form-control" id="bataPerDuty" name="bata_per_duty"
-                                    type="number" inputmode="decimal" min="0" max="9999999999.99" step="0.01" placeholder="0.00">
+                                    type="text" data-validation="number" inputmode="decimal" min="0" max="9999999999.99" step="0.01" placeholder="0.00">
                             </div></div>
                         </div>
                     </div>

@@ -188,7 +188,7 @@ $pageTitle='Tank Dip Status';
    const max=options.max&&Number(options.max)>0?' max="'+Number(options.max)+'"':'';
    const override=(scope==='tank'||scope==='group'||scope==='grand')&&S.worksheet.overrides.has(overrideKey(scope,id,field));
    const title=override?' title="Manually overridden for this report. Clear the field to restore automatic calculation."':'';
-   return '<input aria-label="'+h(name)+'" class="form-control form-control-sm text-end w-100'+(override?' border-warning':'')+'" style="min-width:92px;max-width:180px" type="number" step="0.001"'+attrs+' data-dip-w-field="'+h(field)+'" value="'+(v===null?'':h(String(v)))+'"'+min+max+title+'>';
+   return '<input aria-label="'+h(name)+'" class="form-control form-control-sm text-end w-100'+(override?' border-warning':'')+'" style="min-width:92px;max-width:180px" type="text" inputmode="decimal" data-validation="number" step="0.001"'+attrs+' data-dip-w-field="'+h(field)+'" value="'+(v===null?'':h(String(v)))+'"'+min+max+title+'>';
  }
  function calcInput(value,scope,id,field,name,options={}){
    return wInput(value,field,id,null,{...options,scope,name});
@@ -518,10 +518,10 @@ $pageTitle='Tank Dip Status';
    const tanks=S.data.tanks||[];
    E('dipReadingModalTitle').textContent='Enter Opening / Closing Dip Reading — '+dateWords(S.data.date);
    E('dipEntryRows').innerHTML=tanks.map((r,i)=>'<tr data-tank="'+Number(r.id)+'"><td>'+(i+1)+'</td><td><strong>'+h(r.name)+'</strong></td><td class="text-end">'+f(r.capacity)+'</td><td>'+h(r.fuel_name)+'</td>'+ 
-      '<td><input type="number" inputmode="decimal" step="0.001" min="0" max="'+Number(r.capacity)+'" style="min-width:115px" class="form-control form-control-sm text-end dip-open-input" placeholder="'+(r.opening===null?'Required':String(r.opening))+'" value="'+inputValue(r.saved_opening)+'" aria-label="Opening litres for '+h(r.name)+'"><small class="text-secondary">'+(r.saved_opening===null&&r.opening!==null?'Auto carry: '+f(r.opening)+' L':'')+'</small></td>'+ 
+      '<td><input type="text" data-validation="number" inputmode="decimal" step="0.001" min="0" max="'+Number(r.capacity)+'" style="min-width:115px" class="form-control form-control-sm text-end dip-open-input" placeholder="'+(r.opening===null?'Required':String(r.opening))+'" value="'+inputValue(r.saved_opening)+'" aria-label="Opening litres for '+h(r.name)+'"><small class="text-secondary">'+(r.saved_opening===null&&r.opening!==null?'Auto carry: '+f(r.opening)+' L':'')+'</small></td>'+ 
       '<td class="text-end">'+f(r.purchases)+'</td><td class="text-end">'+f(r.gross_meter)+' <small class="d-block text-secondary">Testing: '+f(r.testing)+'</small></td>'+ 
       '<td class="text-end fw-semibold" data-dip-entry="expected">'+f(r.expected_closing)+'</td>'+ 
-      '<td><input type="number" inputmode="decimal" step="0.001" min="0" max="'+Number(r.capacity)+'" style="min-width:120px" class="form-control form-control-sm text-end dip-close-input" placeholder="Actual measured" value="'+inputValue(r.closing)+'" aria-label="Measured closing litres for '+h(r.name)+'"></td>'+ 
+      '<td><input type="text" data-validation="number" inputmode="decimal" step="0.001" min="0" max="'+Number(r.capacity)+'" style="min-width:120px" class="form-control form-control-sm text-end dip-close-input" placeholder="Actual measured" value="'+inputValue(r.closing)+'" aria-label="Measured closing litres for '+h(r.name)+'"></td>'+ 
       '<td class="text-end" data-dip-entry="sales">'+f(r.dip_sales)+'</td><td class="text-end" data-dip-entry="variation">'+f(r.variation)+'</td></tr>').join('');
    selectOptions('dipReadingStaff',S.data.staff);S.saveToken=token();dipEntryPreview();show('dipReadingModal');
  }
@@ -582,7 +582,7 @@ $pageTitle='Tank Dip Status';
        '<td><span class="d-inline-flex gap-2 align-items-center"><img src="assets/img/common/fuel-pump.webp" width="30" height="30" style="width:30px;height:30px;object-fit:contain;flex-shrink:0" alt="" aria-hidden="true"><span>'+h(tank.name)+'</span></span></td>'+
        '<td>'+h(tank.fuel_name)+'</td>'+
        '<td class="text-end text-nowrap">'+f(testing)+extra+'</td>'+
-       '<td><input type="number" class="form-control form-control-sm dip-return-qty" min="0.001" max="'+available+'" step="0.001" inputmode="decimal" placeholder="0.000" aria-label="Return litres for '+h(tank.name)+'"></td></tr>';
+       '<td><input type="text" data-validation="number" class="form-control form-control-sm dip-return-qty" min="0.001" max="'+available+'" step="0.001" inputmode="decimal" placeholder="0.000" aria-label="Return litres for '+h(tank.name)+'"></td></tr>';
    }).join('')||'<tr><td colspan="5" class="text-center text-secondary">No active tanks found.</td></tr>';
    selectOptions('dipReturnStaff',S.data.staff);
    E('dipReturnError').hidden=true;E('dipReturnError').textContent='';

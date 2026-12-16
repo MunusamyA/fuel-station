@@ -71,7 +71,7 @@ declare(strict_types=1);
      <div class="mb-3"><label for="csTempDate" class="form-label">Business Date</label>
       <input id="csTempDate" type="date" class="form-control" required readonly></div>
      <div class="mb-3"><label for="csTempReceived" class="form-label">Received Amount (Optional)</label>
-      <input id="csTempReceived" class="form-control" inputmode="decimal" value="0.00"></div>
+      <input id="csTempReceived" class="form-control" inputmode="decimal" value="" placeholder="0" data-validation="number" step="0.01" min="0"></div>
      <div id="csTempInitialPayArea" hidden>
       <div class="mb-3"><label for="csTempMethod" class="form-label">Payment Mode *</label>
        <select id="csTempMethod" class="form-select"><option value="">Select Mode</option></select></div>

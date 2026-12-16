@@ -25,7 +25,7 @@
   <form id="lubeOpeningForm"><div class="modal-body"><div class="row row-cols-1 row-cols-md-2 g-3">
     <div class="col"><label for="openingDate" class="form-label">Opening Date *</label><input id="openingDate" type="date" class="form-control" required></div>
     <div class="col"><label for="openingSupplier" class="form-label">Select Vendor *</label><select id="openingSupplier" class="form-select" required><option value="">Select Vendor</option></select></div>
-    <div class="col"><label for="openingAmount" class="form-label">Opening Balance *</label><input id="openingAmount" type="number" step="0.01" min="0.01" max="99999999" class="form-control" required></div>
+    <div class="col"><label for="openingAmount" class="form-label">Opening Balance *</label><input id="openingAmount" type="text" inputmode="decimal" data-validation="number" step="0.01" min="0.01" max="99999999" class="form-control" required></div>
     <div class="col"><label class="form-label" for="openingToggle">Balance Type *</label><input id="openingType" type="hidden" value="1"><div><button id="openingToggle" type="button" class="btn btn-danger" aria-label="Switch opening balance between Due and Excess">Due (+)</button></div></div>
     <div class="col-12"><label for="openingNarration" class="form-label">Notes</label><input id="openingNarration" class="form-control" maxlength="255" placeholder="Optional notes"></div>
   </div><p class="muted mb-0 mt-3">Saving an opening balance again for the same vendor and date updates the existing entry instead of adding another one.</p></div>
@@ -40,7 +40,7 @@
    <div class="col"><label class="form-label" for="paymentSupplier">Vendor *</label><select id="paymentSupplier" class="form-select" required><option value="">Select Vendor</option></select></div>
    <div class="col"><label for="paymentDate" class="form-label">Payment Date *</label><input id="paymentDate" data-working-date-default="day" type="date" required class="form-control" value="<?php echo htmlspecialchars(date('Y-m-d'),ENT_QUOTES,'UTF-8'); ?>"></div>
    <div class="col"><label class="form-label" for="paymentMode">Mode *</label><select id="paymentMode" class="form-select" required><option value="Cash">Cash</option><option value="UPI">UPI</option><option value="Card">Card</option><option value="Bank">Bank Transfer</option><option value="Cheque">Cheque</option><option value="NEFT">NEFT</option><option value="RTGS">RTGS</option><option value="IMPS">IMPS</option></select></div>
-   <div class="col"><label for="paymentAmount" class="form-label">Payment Amount *</label><input id="paymentAmount" class="form-control" min="0.01" max="99999999" step="0.01" type="number" required></div>
+   <div class="col"><label for="paymentAmount" class="form-label">Payment Amount *</label><input id="paymentAmount" class="form-control" min="0.01" max="99999999" step="0.01" type="text" inputmode="decimal" data-validation="number" required></div>
    <div class="col" id="paymentBankField" hidden><label id="paymentBankLabel" for="paymentBank" class="form-label">Bank / Card Name *</label><input id="paymentBank" class="form-control" maxlength="100"></div>
    <div class="col" id="paymentChequeField" hidden><label for="paymentCheque" class="form-label">Cheque Number *</label><input id="paymentCheque" class="form-control" maxlength="50"></div>
    <div class="col" id="paymentChequeDateField" hidden><label for="paymentChequeDate" class="form-label">Cheque Date *</label><input id="paymentChequeDate" class="form-control" type="date"></div>

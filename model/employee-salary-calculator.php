@@ -26,15 +26,15 @@ declare(strict_types=1);
                         <div class="col"><div class="field"><label for="calculatorBata" class="form-label">Bata Per Duty Total (₹)</label>
                             <input id="calculatorBata" class="form-control" readonly></div></div>
                         <div class="col"><div class="field"><label for="calculatorIncentive" class="form-label">Other Incentives (₹)</label>
-                            <input id="calculatorIncentive" class="form-control" type="number" min="0" max="999999999" step="0.01" value="0"></div></div>
+                            <input id="calculatorIncentive" class="form-control" type="text" inputmode="decimal" data-validation="number" min="0" max="999999999" step="0.01" value="" placeholder="0"></div></div>
                         <div class="col"><div class="field"><label for="calculatorAdvance" class="form-label">Outstanding Salary Advance (₹)</label>
                             <input id="calculatorAdvance" class="form-control" readonly></div></div>
                         <div class="col"><div class="field"><label for="calculatorAdjustmentType" class="form-label">Excess / Shortage</label>
                             <select id="calculatorAdjustmentType" class="form-select"><option value="none">No adjustment</option><option value="excess">Excess (+)</option><option value="shortage">Shortage (−)</option></select></div></div>
                         <div class="col"><div class="field"><label for="calculatorAdjustmentAmount" class="form-label">Excess / Shortage Amount (₹)</label>
-                            <input id="calculatorAdjustmentAmount" class="form-control" type="number" min="0" max="999999999" step="0.01" value="0"></div></div>
+                            <input id="calculatorAdjustmentAmount" class="form-control" type="text" inputmode="decimal" data-validation="number" min="0" max="999999999" step="0.01" value="" placeholder="0"></div></div>
                         <div class="col"><div class="field"><label for="calculatorDeduction" class="form-label">Other Deduction (₹)</label>
-                            <input id="calculatorDeduction" class="form-control" type="number" min="0" max="999999999" step="0.01" value="0"></div></div>
+                            <input id="calculatorDeduction" class="form-control" type="text" inputmode="decimal" data-validation="number" min="0" max="999999999" step="0.01" value="" placeholder="0"></div></div>
                     </div>
                     <div class="field mt-3"><label class="d-flex align-items-center gap-2">
                         <input type="checkbox" id="calculatorAdjustAdvance" checked>

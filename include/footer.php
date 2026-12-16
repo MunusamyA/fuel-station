@@ -10,3 +10,4 @@ require_once __DIR__ . '/web-config.php';
     <div class="app-footer-meta">Powered by Ecommer</div>
 </footer>
 <?php require_once __DIR__ . '/modal.php'; ?>
+<script src="assets/js/validation.js" data-numeric-only></script>

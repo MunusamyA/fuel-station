@@ -918,7 +918,7 @@ $pageTitle = 'Settings';
 
                     <label for="expiryValue" class="form-label">Absolute login expiry</label>
 
-                    <input id="expiryValue" class="form-control" type="number" min="1" required>
+                    <input id="expiryValue" class="form-control" type="text" inputmode="numeric" data-validation="number" min="1" required>
 
                 </div>
 
@@ -980,7 +980,7 @@ $pageTitle = 'Settings';
 
                     <label for="idleValue" class="form-label">Idle expiry</label>
 
-                    <input id="idleValue" class="form-control" type="number" min="1" required>
+                    <input id="idleValue" class="form-control" type="text" inputmode="numeric" data-validation="number" min="1" required>
 
                 </div>
 
@@ -1326,7 +1326,7 @@ $pageTitle = 'Settings';
 
                     <label for="smtpPort" class="form-label">SMTP Port</label>
 
-                    <input id="smtpPort" class="form-control" type="number"
+                    <input id="smtpPort" class="form-control" type="text" inputmode="numeric" data-validation="number"
 
                            min="1" max="65535" value="587" required>
 
@@ -1364,7 +1364,7 @@ $pageTitle = 'Settings';
 
                     <label for="timeoutSeconds" class="form-label">Connection Timeout</label>
 
-                    <input id="timeoutSeconds" class="form-control" type="number"
+                    <input id="timeoutSeconds" class="form-control" type="text" inputmode="numeric" data-validation="number"
 
                            min="5" max="120" value="20">
 

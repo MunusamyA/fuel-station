@@ -268,11 +268,11 @@ $pageTitle = 'Sidebar Menu Form';
 
                         name="sort_order"
 
-                        type="number"
+                        type="text" inputmode="numeric"
 
                         value="0"
 
-                        data-validation="integer"
+                        data-validation="integer number"
 
                     >
 

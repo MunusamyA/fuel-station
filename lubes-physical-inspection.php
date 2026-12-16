@@ -92,7 +92,7 @@ document.addEventListener('DOMContentLoaded',function(){
     (r.photo&&/^uploads\/lubes\/[a-z0-9]{32}\.(jpg|png|webp)$/i.test(r.photo)?'<img alt="" class="rounded border" width="38" height="38" src="'+esc(r.photo)+'">':'<i data-lucide="package"></i>')+
     '<div><strong>'+esc(v)+'</strong><div class="small text-body-secondary">'+esc(r.sku)+'</div></div></div>')},
   {data:'system_quantity',render:(v,t)=>t==='display'?num(v):Number(v)},
-  {data:null,orderable:false,searchable:false,render:(v,t,r)=>t==='display'?'<input class="form-control" type="number" inputmode="decimal" min="0" max="999999999" step="0.001" data-count-ref="'+esc(r.ref)+'" aria-label="Physical stock of '+esc(r.name)+'" value="'+esc(draft.get(r.ref)??'')+'" placeholder="Enter count">':''},
+  {data:null,orderable:false,searchable:false,render:(v,t,r)=>t==='display'?'<input class="form-control" type="text" data-validation="number" inputmode="decimal" min="0" max="999999999" step="0.001" data-count-ref="'+esc(r.ref)+'" aria-label="Physical stock of '+esc(r.name)+'" value="'+esc(draft.get(r.ref)??'')+'" placeholder="Enter count">':''},
   {data:null,orderable:false,searchable:false,render:(v,t,r)=>t==='display'?'<input class="form-control" readonly tabindex="-1" data-diff-ref="'+esc(r.ref)+'" value="'+(draft.has(r.ref)?num(Number(draft.get(r.ref))-Number(r.system_quantity)):'')+'" placeholder="—">':''},
   {data:null,orderable:false,searchable:false,render:(v,t,r)=>t==='display'?'<span data-status-ref="'+esc(r.ref)+'">'+(draft.has(r.ref)?'Counted':'Not Counted')+'</span>':''}
  ],[1,2],'Lubes Physical Stock Count',[]);

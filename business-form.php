@@ -276,9 +276,9 @@ $pageTitle = 'Business Form';
                 <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3">
                     <div class="col"><label class="form-label" for="subscriptionCycle">Subscription Period</label><select id="subscriptionCycle" class="form-select" required><option value="monthly">Monthly</option><option value="yearly" selected>Yearly</option><option value="custom">Custom Duration</option><option value="trial">Trial</option></select></div>
                     <div class="col"><label class="form-label" for="subscriptionStart">Start Date</label><input type="date" id="subscriptionStart" class="form-control" required></div>
-                    <div class="col" id="subscriptionDaysField" hidden><label class="form-label" for="subscriptionDays">Duration (Days)</label><input type="number" id="subscriptionDays" class="form-control" min="1" max="3650" value="90"></div>
-                    <div class="col"><label class="form-label" for="subscriptionPrice">Plan Amount (₹)</label><input type="number" id="subscriptionPrice" class="form-control" min="0" max="99999999" step="0.01" value="0.00" required></div>
-                    <div class="col"><label class="form-label" for="subscriptionGrace">Grace Period (0–30 Days)</label><input type="number" id="subscriptionGrace" class="form-control" min="0" max="30" value="3" required></div>
+                    <div class="col" id="subscriptionDaysField" hidden><label class="form-label" for="subscriptionDays">Duration (Days)</label><input type="text" inputmode="numeric" data-validation="number" id="subscriptionDays" class="form-control" min="1" max="3650" value="90"></div>
+                    <div class="col"><label class="form-label" for="subscriptionPrice">Plan Amount (₹)</label><input type="text" inputmode="decimal" data-validation="number" id="subscriptionPrice" class="form-control" min="0" max="99999999" step="0.01" value="0.00" required></div>
+                    <div class="col"><label class="form-label" for="subscriptionGrace">Grace Period (0–30 Days)</label><input type="text" inputmode="numeric" data-validation="number" id="subscriptionGrace" class="form-control" min="0" max="30" value="3" required></div>
                 </div>
                 <div class="d-flex flex-wrap gap-3 mt-3">
                     <label><input type="checkbox" id="subscriptionSuspended"> Suspend subscription (read-only)</label>

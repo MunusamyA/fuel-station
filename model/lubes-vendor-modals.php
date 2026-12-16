@@ -30,7 +30,7 @@
   <form id="vendorOpeningForm"><div class="modal-body"><div class="row row-cols-1 row-cols-md-2 g-3">
    <div class="col"><label class="form-label" for="vendorOpeningDate">Opening Date *</label><input id="vendorOpeningDate" class="form-control" type="date" required></div>
    <div class="col"><label class="form-label" for="vendorOpeningSupplier">Vendor *</label><select id="vendorOpeningSupplier" class="form-select" required><option value="">Select Vendor</option></select></div>
-   <div class="col"><label for="vendorOpeningAmount" class="form-label">Opening Balance *</label><input id="vendorOpeningAmount" class="form-control" type="number" step="0.01" min="0.01" max="99999999" required></div>
+   <div class="col"><label for="vendorOpeningAmount" class="form-label">Opening Balance *</label><input id="vendorOpeningAmount" class="form-control" type="text" inputmode="decimal" data-validation="number" step="0.01" min="0.01" max="99999999" required></div>
    <div class="col"><label class="form-label">Balance Type *</label><input id="vendorOpeningType" type="hidden" value="1"><div><button id="vendorOpeningToggle" type="button" class="btn btn-danger">Due (+)</button></div></div>
    <div class="col-12"><label for="vendorOpeningNote" class="form-label">Notes</label><input id="vendorOpeningNote" class="form-control" maxlength="255"></div>
   </div><p class="muted mb-0 mt-3">An opening balance already saved for the same vendor and date will be updated, not duplicated.</p></div>
