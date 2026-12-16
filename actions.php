@@ -197,7 +197,7 @@ $headScripts = [
 
                             inputmode="numeric"
 
-                            value="0"
+                            value="" placeholder="0"
 
                             data-validation="integer"
 
@@ -587,7 +587,7 @@ $headScripts = [
 
         form.id.value = "";
 
-        form.sort_order.value = "0";
+        form.sort_order.value = "";
 
         groupSelectUi.selectValue(
             ""
@@ -637,7 +637,7 @@ $headScripts = [
                 )
             );
 
-            form.sort_order.value = String(action.sort_order || 0);
+            form.sort_order.value = Number(action.sort_order || 0) > 0 ? String(action.sort_order) : "";
 
             form.purpose.value = action.purpose || "";
 

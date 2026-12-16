@@ -270,9 +270,9 @@ $pageTitle = 'Sidebar Menu Form';
 
                         type="text" inputmode="numeric"
 
-                        value="0"
+                        value="" placeholder="0"
 
-                        data-validation="integer number"
+                        data-validation="number"
 
                     >
 

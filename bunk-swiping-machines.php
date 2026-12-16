@@ -242,7 +242,7 @@ function gatherMachines(){const entries=[];
 function openEdit(m){if(state.busy||!can(3))return;
   $('bsmEditId').value=m.id;$('bsmEditName').value=m.machine_name;$('bsmEditType').value=m.card_type;
   $('bsmEditProvider').value=m.provider_name;$('bsmEditTerminal').value=m.terminal_id;
-  $('bsmEditMerchant').value=m.merchant_id||'';$('bsmEditMdr').value=m.mdr_percentage||'0';
+  $('bsmEditMerchant').value=m.merchant_id||'';$('bsmEditMdr').value=Number(m.mdr_percentage||0)>0?String(m.mdr_percentage):'';
   $('bsmEditDays').value=m.settlement_days;
   const existing=$('bsmEditAccount');existing.replaceChildren(...Array.from(accountSelect(m.bank_account_id).options).map(option=>option.cloneNode(true)));
   existing.value=String(m.bank_account_id??'');modal('bsmEditModal').show();
@@ -346,7 +346,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   const payload={id:Number($('bsmEditId').value),machine_name:$('bsmEditName').value.trim(),
       card_type:$('bsmEditType').value,provider_name:$('bsmEditProvider').value.trim(),
       terminal_id:$('bsmEditTerminal').value.trim(),merchant_id:$('bsmEditMerchant').value.trim(),
-      bank_account_id:$('bsmEditAccount').value,mdr_percentage:$('bsmEditMdr').value,
+      bank_account_id:$('bsmEditAccount').value,mdr_percentage:$('bsmEditMdr').value.trim()||'0',
       settlement_days:$('bsmEditDays').value};
   const success=await save('update',payload);if(success)modal('bsmEditModal').hide();
  });

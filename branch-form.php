@@ -244,7 +244,7 @@ $pageTitle = 'Branch Form';
                     </div></div>
                     <div class="col"><div class="field">
                         <label class="form-label" for="subscriptionPrice">Plan Amount (₹)</label>
-                        <input class="form-control" type="text" inputmode="decimal" id="subscriptionPrice" value="0.00" maxlength="11">
+                        <input class="form-control" type="text" inputmode="decimal" data-validation="number" step="0.01" min="0" max="99999999" id="subscriptionPrice" value="" placeholder="0" maxlength="11">
                     </div></div>
                     <div class="col"><div class="field">
                         <label class="form-label" for="subscriptionGrace">Grace Period (Days, 0–30)</label>
@@ -555,7 +555,7 @@ $pageTitle = 'Branch Form';
             cycle:document.getElementById("subscriptionCycle").value,
             start_date:document.getElementById("subscriptionStart").value,
             custom_days:document.getElementById("subscriptionDays").value,
-            price:document.getElementById("subscriptionPrice").value.trim(),
+            price:document.getElementById("subscriptionPrice").value.trim() || "0.00",
             grace_days:document.getElementById("subscriptionGrace").value,
             suspended:document.getElementById("subscriptionSuspended").checked,
             custom_permissions:permissionMap
@@ -588,7 +588,7 @@ $pageTitle = 'Branch Form';
             document.getElementById("subscriptionCycle").value = sub.cycle;
             document.getElementById("subscriptionStart").value = sub.start_date;
             document.getElementById("subscriptionDays").value = String(sub.custom_days || 90);
-            document.getElementById("subscriptionPrice").value = String(sub.price || "0.00");
+            document.getElementById("subscriptionPrice").value = Number(sub.price || 0) > 0 ? String(sub.price) : (sub.cycle === "trial" ? "0.00" : "");
             document.getElementById("subscriptionGrace").value = String(sub.grace_days ?? 0);
             document.getElementById("subscriptionSuspended").checked = !!sub.suspended;
             subCustom.checked = sub.custom_permissions !== null && typeof sub.custom_permissions === "object";

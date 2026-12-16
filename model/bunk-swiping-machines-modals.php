@@ -61,7 +61,7 @@
       <div class="col-md-6"><label class="form-label" for="bsmEditTerminal">Actual Terminal ID *</label><input class="form-control" id="bsmEditTerminal" maxlength="80" required></div>
       <div class="col-md-6"><label class="form-label" for="bsmEditMerchant">Merchant ID</label><input class="form-control" id="bsmEditMerchant" maxlength="100"></div>
       <div class="col-md-6"><label class="form-label" for="bsmEditAccount">Settlement Bank Account</label><select class="form-select" id="bsmEditAccount"></select></div>
-      <div class="col-md-6"><label class="form-label" for="bsmEditMdr">MDR (%)</label><input class="form-control" type="text" inputmode="decimal" data-validation="number" min="0" max="100" step="0.01" id="bsmEditMdr" value="0"></div>
+      <div class="col-md-6"><label class="form-label" for="bsmEditMdr">MDR (%)</label><input class="form-control" type="text" inputmode="decimal" data-validation="number" min="0" max="100" step="0.01" id="bsmEditMdr" value="" placeholder="0"></div>
       <div class="col-md-6"><label class="form-label" for="bsmEditDays">Settlement Days</label><input class="form-control" type="text" inputmode="numeric" data-validation="number" min="0" max="365" step="1" id="bsmEditDays" value="1"></div>
     </div>
     <p class="small muted mt-3 mb-0">Machine settings only. Saving this form does not create a payment or change a bank balance.</p>
