@@ -513,8 +513,18 @@ function csc_finances(PDO $db,array $shift,array $guns): array {
     foreach($adjust as &$item){if($item['adjustment_kind']==='cash_handover')$item['denominations']=$cashDenoms[$item['id']]??null;}unset($item);
     $q=$db->prepare('SELECT COALESCE(SUM(ROUND(ii.quantity*ii.rate,2)),0) AS value,COALESCE(SUM(ii.quantity),0) AS qty FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id WHERE ga.employee_shift_id=? AND ii.status=1');
     $q->execute([$id]);$credit=$q->fetch(PDO::FETCH_ASSOC);
-    $q=$db->prepare('SELECT ii.id,ii.issue_no,ii.quantity,ii.rate,ROUND(ii.quantity*ii.rate,2) AS amount,ii.issued_at,g.gun_code,ig.name AS customer_name,ic.name AS beneficiary_name,ft.name AS product,ii.vehicle_no,ii.driver_name,COALESCE((SELECT SUM(c.amount) FROM collections c WHERE c.indent_issue_id=ii.id AND c.status=1),0) AS cash_given FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id JOIN fuel_guns g ON g.id=ga.gun_id JOIN fuel_types ft ON ft.id=g.fuel_type_id JOIN indent_customers ic ON ic.id=ii.indent_customer_id JOIN indent_groups ig ON ig.id=ic.indent_group_id WHERE ga.employee_shift_id=? AND ii.status=1 ORDER BY ii.id');
+    $cashReady=credit_cash_given_ready($db);
+    $q=$db->prepare('SELECT ii.id,ii.issue_no,ii.quantity,ii.rate,ROUND(ii.quantity*ii.rate,2) AS amount,ii.issued_at,g.gun_code,ig.name AS customer_name,ic.name AS beneficiary_name,ft.name AS product,ii.vehicle_no,ii.driver_name,'.($cashReady?'COALESCE((SELECT SUM(cg.amount) FROM credit_cash_given cg WHERE cg.indent_issue_id=ii.id AND cg.status=1),0)':'0').' AS cash_given FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id JOIN fuel_guns g ON g.id=ga.gun_id JOIN fuel_types ft ON ft.id=g.fuel_type_id JOIN indent_customers ic ON ic.id=ii.indent_customer_id JOIN indent_groups ig ON ig.id=ic.indent_group_id WHERE ga.employee_shift_id=? AND ii.status=1 ORDER BY ii.id');
     $q->execute([$id]);$creditIssues=$q->fetchAll(PDO::FETCH_ASSOC);
+    // Cash Given is cash paid out to credit customers from this cashier's drawer (not fuel).
+    $cashGiven=0.;
+    if($cashReady){
+        $q=$db->prepare('SELECT COALESCE(SUM(amount),0) FROM credit_cash_given WHERE branch_id=? AND employee_shift_id=? AND status=1');
+        $q->execute([$branch,$id]);$cashGiven=(float)$q->fetchColumn();
+        // Rows that carry only Cash Given (no fuel) are listed with the slips.
+        $q=$db->prepare("SELECT cg.id AS cash_given_id,cg.reference_no AS issue_no,0 AS quantity,0 AS rate,0 AS amount,cg.given_at AS issued_at,'' AS gun_code,ig.name AS customer_name,ic.name AS beneficiary_name,NULL AS product,cg.vehicle_no,cg.driver_name,cg.amount AS cash_given FROM credit_cash_given cg JOIN indent_customers ic ON ic.id=cg.indent_customer_id JOIN indent_groups ig ON ig.id=cg.indent_group_id WHERE cg.branch_id=? AND cg.employee_shift_id=? AND cg.indent_issue_id IS NULL AND cg.status=1 ORDER BY cg.id");
+        $q->execute([$branch,$id]);$creditIssues=array_merge($creditIssues,$q->fetchAll(PDO::FETCH_ASSOC));
+    }
     $q=$db->prepare('SELECT COALESCE(SUM(grand_total),0) FROM lube_sales WHERE branch_id=? AND employee_shift_id=?');
     $q->execute([$branch,$id]);$lube=(float)$q->fetchColumn();
     $q=$db->prepare('SELECT COALESCE(SUM(amount),0) FROM collections WHERE branch_id=? AND employee_shift_id=? AND status=1');
@@ -525,7 +535,7 @@ function csc_finances(PDO $db,array $shift,array $guns): array {
     $q->execute([$branch,$id]);$sources=$q->fetchAll(PDO::FETCH_ASSOC);
     $q=$db->prepare("SELECT 'collection' AS source_kind,id AS source_id,receipt_no AS ref,amount FROM collections WHERE branch_id=? AND employee_shift_id=? AND status=1");
     $q->execute([$branch,$id]);$sources=array_merge($sources,$q->fetchAll(PDO::FETCH_ASSOC));
-    return ['credit_issued'=>round((float)$credit['value'],2),'credit_litres'=>round((float)$credit['qty'],3),
+    return ['credit_issued'=>round((float)$credit['value'],2),'cash_given'=>round($cashGiven,2),'credit_litres'=>round((float)$credit['qty'],3),
         'lube_sales'=>round($lube,2),'credit_collections'=>round($collections,2),'cash_handovers'=>csc_cash_received($db,$id),
         'cash_denominations'=>$denomTotals,'cash_counted'=>round($counted,2),'adjustments'=>$adjust,'adjustment_sums'=>$sums,'sources'=>$sources,'credit_issues'=>$creditIssues,'lube_lines'=>$lubeLines];
 }
@@ -931,7 +941,7 @@ try{
     if($op==='correct_entry'){
         csc_correct_guard($db,$branch,$shift,$workingDate);
         $kind=(string)($input['kind']??'');$entry=filter_var($input['entry_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-        if(!$entry||!in_array($kind,['office_given','advance_returned','cashier_expense','collection','credit_issue','lube_line'],true))csc_bad('Invalid entry.');
+        if(!$entry||!in_array($kind,['office_given','advance_returned','cashier_expense','collection','credit_issue','cash_given','lube_line'],true))csc_bad('Invalid entry.');
         $delete=($input['delete']??false)===true;$draft=csc_saved($db,$id);$metadata=null;$before=null;$after=null;
         if(in_array($kind,['office_given','advance_returned','cashier_expense'],true)){
             foreach($draft['adjustments'] as $event){if(($event['adjustment_kind']??'')===$kind&&(int)($event['entry_id']??0)===$entry){$metadata=$event;break;}}
@@ -969,7 +979,11 @@ try{
             $q=$db->prepare('SELECT id FROM sales_invoice_links WHERE indent_issue_id=? LIMIT 1 FOR UPDATE');$q->execute([$entry]);if($q->fetchColumn())csc_bad('Credit slip is linked to an invoice. Correct the invoice first.',409);
             $q=$db->prepare('SELECT id FROM collections WHERE indent_issue_id=? AND status=1 LIMIT 1 FOR UPDATE');$q->execute([$entry]);if($q->fetchColumn())csc_bad('Credit slip has a linked receipt. Correct that receipt first.',409);
             $q=$db->prepare('SELECT credit_limit FROM indent_groups WHERE id=? AND branch_id=? FOR UPDATE');$q->execute([$before['indent_group_id'],$branch]);$limit=$q->fetchColumn();if($limit===false)csc_bad('Credit customer not found.',409);
-            if($delete)$db->prepare('UPDATE indent_issues SET status=2 WHERE id=?')->execute([$entry]);else{
+            if($delete){
+                $db->prepare('UPDATE indent_issues SET status=2 WHERE id=?')->execute([$entry]);
+                // Cash Given entered on the same slip row goes with the slip.
+                if(credit_cash_given_ready($db))$db->prepare('UPDATE credit_cash_given SET status=2 WHERE indent_issue_id=? AND status=1')->execute([$entry]);
+            }else{
                 $after=csc_num($input['amount']??null,'credit quantity',3,false);if((float)$after>9999999999999.999)csc_bad('Credit quantity exceeds allowed maximum.');
                 if((float)$after>(float)$before['quantity']&&(float)$limit>0){
                     $group=(int)$before['indent_group_id'];$q=$db->prepare('SELECT opening_date,opening_amount,balance_side FROM credit_account_opening_balances WHERE indent_group_id=?');$q->execute([$group]);$opening=$q->fetch(PDO::FETCH_ASSOC);$base=$opening?$opening['opening_date']:null;
@@ -982,6 +996,14 @@ try{
                 if(erp_calc_amount_cents((float)$after,(float)$before['rate'])<1)csc_bad('Credit slip amount must be positive.');
                 $db->prepare('UPDATE indent_issues SET quantity=? WHERE id=?')->execute([$after,$entry]);
             }
+        }elseif($kind==='cash_given'){
+            // A row that carried only Cash Given (cash paid out to the customer, no fuel).
+            require_permission('credit-slips.php',$delete?ACTION_DELETE:ACTION_UPDATE);
+            if(!credit_cash_given_ready($db))csc_bad('Cash Given entry not found.',409);
+            $q=$db->prepare('SELECT cg.*,od.business_date FROM credit_cash_given cg JOIN operational_days od ON od.id=cg.operational_day_id WHERE cg.id=? AND cg.branch_id=? AND cg.employee_shift_id=? AND cg.status=1 FOR UPDATE');$q->execute([$entry,$branch,$id]);$before=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$before)csc_bad('Cash Given entry not found.',409);csc_correct_day($db,$branch,$before['business_date']);csc_match_amount($before['amount'],$input['previous_amount']??null);
+            if($delete)$db->prepare('UPDATE credit_cash_given SET status=2 WHERE id=?')->execute([$entry]);
+            else{$after=csc_num($input['amount']??null,'Cash Given amount',2,false);if((float)$after>9999999999.99)csc_bad('Cash Given exceeds allowed maximum.');$db->prepare('UPDATE credit_cash_given SET amount=? WHERE id=?')->execute([$after,$entry]);}
         }else{
             require_permission('lubes-sales.php',ACTION_UPDATE);
             $q=$db->prepare('SELECT sl.*,s.sale_ref,s.sale_date,s.branch_id FROM lube_sale_lines sl JOIN lube_sales s ON s.id=sl.sale_id WHERE sl.id=? AND s.branch_id=? AND s.employee_shift_id=? FOR UPDATE');$q->execute([$entry,$branch,$id]);$before=$q->fetch(PDO::FETCH_ASSOC);

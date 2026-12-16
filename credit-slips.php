@@ -252,7 +252,9 @@ function normalizeAmount(tr){
  return false;
 }
 function renumber(){entryRows().forEach((r,i)=>r.querySelector('.cs-count').textContent=String(i+1));}
-function total(){let cents=0;for(const tr of entryRows())cents+=moneyCents(tr.querySelector('.cs-amount').value);$('csEntryTotal').textContent='Total '+cash(cents/100);}
+function total(){let cents=0,given=0;for(const tr of entryRows()){cents+=moneyCents(tr.querySelector('.cs-amount').value);given+=moneyCents(tr.querySelector('.cs-cash').value);}
+// Cash Given is paid out to the customer, so the customer owes it on top of the fuel amount.
+$('csEntryTotal').textContent='Total '+cash(cents/100)+(given?' + Cash Given '+cash(given/100)+' = Customer Owes '+cash((cents+given)/100):'');}
 function toggleFields(){
 const manual=$('csManualSlip').checked,vehicle=$('csVehicleToggle').checked,notes=$('csNotesToggle').checked;
 for(const tr of entryRows()){tr.querySelector('.cs-slip-no').disabled=!manual;
@@ -313,7 +315,7 @@ $('csSelectAll').addEventListener('change',e=>{for(const r of state.table.rows({
 $('csTable').addEventListener('click',e=>{const b=e.target.closest('[data-cs-detail]');if(!b)return;const r=state.rows.find(x=>String(x.id)===b.dataset.csDetail);if(!r)return;
 for(const [id,value] of Object.entries({csDetailNo:r.issue_no,csDetailDate:r.issued_at,csDetailAccount:r.customer_name,csDetailBeneficiary:r.beneficiary_name,
 csDetailProduct:r.fuel_name,csDetailGun:r.gun_code+' / '+r.cashier_name,csDetailQuantity:number3(r.quantity),csDetailRate:cash(r.rate),
-csDetailAmount:cash(r.amount),csDetailReceived:cash(r.received_amount),csDetailVehicle:r.vehicle_no||'—',csDetailDriver:r.driver_name||'—',csDetailStatus:Number(r.status)===1?'Posted':'Cancelled'}))$(id).textContent=value;
+csDetailAmount:cash(r.amount),csDetailReceived:cash(r.cash_given||0),csDetailVehicle:r.vehicle_no||'—',csDetailDriver:r.driver_name||'—',csDetailStatus:Number(r.status)===1?'Posted':'Cancelled'}))$(id).textContent=value;
 modal('csDetailModal').show();});
 }
 async function loadList(first=false){const seq=++state.request;
@@ -341,6 +343,15 @@ for(const [i,tr] of entryRows().entries()){
  const fail=(message,cl)=>{get(cl)?.focus();throw Error('Row '+n+': '+message);};
  if(!v('cs-beneficiary'))fail('Select a credit customer.','cs-beneficiary');
  if(state.mode==='customer'&&!entryActive().some(b=>String(b.id)===v('cs-beneficiary')))fail('Select a beneficiary belonging to the selected customer.','cs-beneficiary');
+ if(cashValue===null)fail('Cash Given must be a valid amount.','cs-cash');
+ // Cash Given is cash paid out to the customer, not fuel. A row may carry only Cash Given;
+ // the gun / cashier still says which cashier paid it out.
+ if(cashValue>0&&csScaled(qty||'0',3,99999)===0&&csScaled(amount||'0',2,99999999)===0){
+   if(!v('cs-assignment'))fail('Select the gun / cashier who gave the cash.','cs-assignment');
+   rows.push({issue_no:enabled('cs-slip-no'),beneficiary_id:v('cs-beneficiary'),fuel_type_id:'',assignment_id:v('cs-assignment'),quantity:'',
+   vehicle_no:enabled('cs-vehicle'),cash_given:csFormat(cashValue,2),driver_name:v('cs-driver'),notes:enabled('cs-notes'),is_personal:get('cs-personal').checked?1:0});
+   continue;
+ }
  if(!v('cs-fuel-select'))fail('Select a fuel type.','cs-fuel-select');
  if(!v('cs-assignment'))fail('Select a gun / cashier.','cs-assignment');
  const rate=csRateMills(tr);
@@ -354,7 +365,6 @@ for(const [i,tr] of entryRows().entries()){
    get('cs-amount').value=csFormat(cents,2);total();
    fail('Amount adjusted to '+cash(cents/100)+' to match the recorded quantity. Verify and click Save again.','cs-amount');
  }
- if(cashValue===null||cashValue>cents)fail('Cash Given must be a valid amount and cannot exceed the sale amount.','cs-cash');
  rows.push({issue_no:enabled('cs-slip-no'),beneficiary_id:v('cs-beneficiary'),fuel_type_id:v('cs-fuel-select'),
  assignment_id:v('cs-assignment'),quantity:csFormat(q,3),expected_amount:csFormat(cents,2),vehicle_no:enabled('cs-vehicle'),
  cash_given:csFormat(cashValue,2),driver_name:v('cs-driver'),notes:enabled('cs-notes'),is_personal:get('cs-personal').checked?1:0});

@@ -183,6 +183,7 @@ try {
                 ['name'=>'Fuel Sales', 'amount'=>(float)($fuel['total'] ?? 0), 'effect'=>1],
                 ['name'=>'Lube Sales', 'amount'=>(float)($money['lube_sales'] ?? 0), 'effect'=>1],
                 ['name'=>'Credit Sales (excluded from cash)', 'amount'=>-(float)($money['credit_issued'] ?? 0), 'effect'=>-1],
+                ['name'=>'Cash Given to credit customers', 'amount'=>-(float)($money['cash_given'] ?? 0), 'effect'=>-1],
                 ['name'=>'Credit Collections', 'amount'=>(float)($money['credit_collections'] ?? 0), 'effect'=>1],
                 ['name'=>'Office Amount Given', 'amount'=>(float)($adjust['office_given'] ?? 0), 'effect'=>1],
                 ['name'=>'Cashier Expenses', 'amount'=>-(float)($adjust['cashier_expense'] ?? 0), 'effect'=>-1],

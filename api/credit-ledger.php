@@ -109,6 +109,14 @@ function cl_report(PDO $db,int $branch,int $group,string $from,string $to,string
       WHERE ig.id=? AND ig.branch_id=? AND od.branch_id=? AND ii.status=1 AND ii.issued_at>=? AND ii.issued_at<?';
     $q=$db->prepare($debitSQL);$q->execute([$group,$branch,$branch,$beginSQL,$before]);
     $debits=cl_cents((string)$q->fetchColumn());
+    // Cash Given (cash paid out to the customer) is owed back like a slip.
+    $cashReady=credit_cash_given_ready($db);$cashGiven=[];
+    if($cashReady){
+        $q=$db->prepare('SELECT CAST(COALESCE(SUM(cg.amount),0) AS DECIMAL(18,2)) FROM credit_cash_given cg WHERE cg.indent_group_id=? AND cg.branch_id=? AND cg.status=1 AND cg.given_at>=? AND cg.given_at<?');
+        $q->execute([$group,$branch,$beginSQL,$before]);$debits+=cl_cents((string)$q->fetchColumn());
+        $q=$db->prepare('SELECT cg.id,cg.reference_no,cg.given_at AS event_at,cg.amount,cg.vehicle_no,cg.driver_name FROM credit_cash_given cg WHERE cg.indent_group_id=? AND cg.branch_id=? AND cg.status=1 AND cg.given_at>=? AND cg.given_at<? ORDER BY cg.given_at,cg.id LIMIT 5001');
+        $q->execute([$group,$branch,$before,$after]);$cashGiven=$q->fetchAll(PDO::FETCH_ASSOC);
+    }
     $q=$db->prepare('SELECT CAST(COALESCE(SUM(c.amount),0) AS DECIMAL(18,2)) FROM collections c WHERE c.indent_group_id=? AND c.branch_id=? AND c.status=1'.$tempCondition.' AND c.received_at>=? AND c.received_at<?');
     $q->execute([$group,$branch,$beginSQL,$before]);$credits=cl_cents((string)$q->fetchColumn());
     $opening=$base+$debits-$credits;
@@ -141,7 +149,7 @@ function cl_report(PDO $db,int $branch,int $group,string $from,string $to,string
         FROM collections c WHERE c.indent_group_id=? AND c.branch_id=? AND c.status=1".$tempCondition.
         ' AND c.received_at>=? AND c.received_at<? ORDER BY c.received_at,c.id LIMIT 5001';
     $q=$db->prepare($paySQL);$q->execute([$group,$branch,$before,$after]);$receipts=$q->fetchAll(PDO::FETCH_ASSOC);
-    if(count($issues)>5000 || count($receipts)>5000)cl_fail('The report has more than 5,000 transactions of one type. Narrow the date range.',413);
+    if(count($issues)>5000 || count($receipts)>5000 || count($cashGiven)>5000)cl_fail('The report has more than 5,000 transactions of one type. Narrow the date range.',413);
 
     $events=[];$products=[];$payments=[];$sales=0;$received=0;
     foreach($issues as $issue){
@@ -166,6 +174,12 @@ function cl_report(PDO $db,int $branch,int $group,string $from,string $to,string
           'invoice_no'=>'','slip_id'=>0,
           'product'=>'','driver_name'=>'','vehicle_no'=>'','quantity'=>'','rate'=>'',
           'debit'=>0,'credit'=>$amount,'reference'=>$reference,'payment_mode'=>(string)$receipt['payment_mode']];
+    }
+    foreach($cashGiven as $given){
+        $amount=cl_cents((string)$given['amount']);$sales+=$amount;
+        $events[]=['event_at'=>$given['event_at'],'id'=>(int)$given['id'],'kind'=>'cash_given','slip_no'=>'Cash Given • '.$given['reference_no'],
+          'invoice_no'=>'','slip_id'=>0,'product'=>'Cash Given','driver_name'=>(string)($given['driver_name']??''),'vehicle_no'=>(string)($given['vehicle_no']??''),
+          'quantity'=>'','rate'=>'','debit'=>$amount,'credit'=>0,'reference'=>(string)$given['reference_no']];
     }
     if($ledgerType==='billing'){
         // Invoice-oriented grouping uses the original slip value only: invoices never create an extra debit.
@@ -192,8 +206,9 @@ function cl_report(PDO $db,int $branch,int $group,string $from,string $to,string
     usort($events,static function(array $a,array $b): int {
         $cmp=strcmp((string)$a['event_at'],(string)$b['event_at']);
         if($cmp!==0)return $cmp;
-        // When Cash Given and a slip share a timestamp, show the fuel sale first.
-        $cmp=($a['kind']==='payment'?1:0)<=>($b['kind']==='payment'?1:0);
+        // At the same timestamp show the fuel sale, then Cash Given, then payments.
+        $order=static fn(array $e): int => $e['kind']==='payment'?2:($e['kind']==='cash_given'?1:0);
+        $cmp=$order($a)<=>$order($b);
         return $cmp?:($a['id']<=>$b['id']);
     });
     $running=$opening;$rows=[];
@@ -215,7 +230,7 @@ function cl_report(PDO $db,int $branch,int $group,string $from,string $to,string
     return ['customer'=>$account,'from'=>$from,'to'=>$to,'opening'=>cl_money($opening),
       'debit_total'=>cl_money($sales),'received_total'=>cl_money($received),'closing'=>cl_money($running),
       'rows'=>$rows,'products'=>$productRows,'payments'=>$payments,
-      'counts'=>['slips'=>count($issues),'payments'=>count($receipts)],
+      'counts'=>['slips'=>count($issues),'payments'=>count($receipts),'cash_given'=>count($cashGiven)],
       'opening_baseline_date'=>$baselineDate,'ledger_type'=>$ledgerType];
 }
 
@@ -356,6 +371,8 @@ function cl_modify_slip(PDO $db,int $branch,int $company,array $data,array $user
             if($reason==='')cl_fail('Enter a cancellation reason.');
             $q=$db->prepare('UPDATE indent_issues SET status=2 WHERE id=? AND status=1');
             $q->execute([$id]);$after=['status'=>2,'reason'=>$reason];$action=ACTION_DELETE;
+            // Cash Given entered on the same slip row goes with the slip.
+            if(credit_cash_given_ready($db))$db->prepare('UPDATE credit_cash_given SET status=2 WHERE indent_issue_id=? AND status=1')->execute([$id]);
         }else{
             foreach(['vehicle_no','driver_name','notes','terminal_bill_no'] as $col)
                 if(!cl_has_column($db,'indent_issues',$col))cl_fail('Import the Credit Ledger slip-details migration first.',409);

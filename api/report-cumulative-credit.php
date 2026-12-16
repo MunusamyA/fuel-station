@@ -18,6 +18,14 @@ function ccr_destination(PDO $db,array $user,string $path): bool {
 function ccr_rows(PDO $db,int $branch,string $from,string $to): array {
     $q=$db->prepare("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='collections' AND column_name='temporary_credit_id'");
     $q->execute();$temp=(int)$q->fetchColumn()>0?' AND c.temporary_credit_id IS NULL':'';
+    // Cash Given (cash paid out to the customer) is owed back like a credit slip.
+    $cashGiven=credit_cash_given_ready($db)?"SELECT a.id,
+        SUM(CASE WHEN cg.given_at<b.start_at THEN cg.amount ELSE 0 END) AS prior_debit,
+        SUM(CASE WHEN cg.given_at>=b.start_at THEN cg.amount ELSE 0 END) AS period_debit
+    FROM accounts a JOIN bounds b ON a.branch_id=b.branch_id
+    JOIN credit_cash_given cg ON cg.indent_group_id=a.id AND cg.branch_id=b.branch_id
+    WHERE cg.status=1 AND cg.given_at>=a.baseline_start AND cg.given_at<b.end_at
+    GROUP BY a.id":"SELECT 0 AS id,0 AS prior_debit,0 AS period_debit FROM DUAL WHERE 1=0";
     // The baseline is the balance at the END of opening_date, not the start.
     // Use issued_at / received_at just like api/credit-ledger.php. Do not sum invoice links or payment allocations.
     // Aggregate receipts and original credit slips separately, within one consistent SQL statement.
@@ -43,6 +51,8 @@ WITH bounds AS (
     LEFT JOIN fuel_types ft ON ft.id=fg.fuel_type_id
     WHERE ii.status=1 AND ii.issued_at>=a.baseline_start AND ii.issued_at<b.end_at
     GROUP BY a.id
+), cash_given AS (
+    $cashGiven
 ), credits AS (
     SELECT a.id,
         SUM(CASE WHEN c.received_at<b.start_at THEN c.amount ELSE 0 END) AS prior_credit,
@@ -54,11 +64,11 @@ WITH bounds AS (
 ), balances AS (
     SELECT a.id,a.name,a.status,a.opening_date,
         CASE WHEN a.opening_date IS NOT NULL AND a.opening_date>=DATE(b.start_at) THEN 0 ELSE 1 END AS period_valid,
-        CAST(a.baseline+COALESCE(d.prior_debit,0)-COALESCE(c.prior_credit,0) AS DECIMAL(30,2)) AS opening,
-        CAST(COALESCE(d.period_debit,0) AS DECIMAL(30,2)) AS credit_sale,
+        CAST(a.baseline+COALESCE(d.prior_debit,0)+COALESCE(g.prior_debit,0)-COALESCE(c.prior_credit,0) AS DECIMAL(30,2)) AS opening,
+        CAST(COALESCE(d.period_debit,0)+COALESCE(g.period_debit,0) AS DECIMAL(30,2)) AS credit_sale,
         CAST(COALESCE(c.period_credit,0) AS DECIMAL(30,2)) AS collection
     FROM accounts a JOIN bounds b ON a.branch_id=b.branch_id
-    LEFT JOIN debits d ON d.id=a.id LEFT JOIN credits c ON c.id=a.id
+    LEFT JOIN debits d ON d.id=a.id LEFT JOIN cash_given g ON g.id=a.id LEFT JOIN credits c ON c.id=a.id
 )
 SELECT id,name,status,opening_date,period_valid,
     CASE WHEN period_valid=1 THEN opening END AS opening,

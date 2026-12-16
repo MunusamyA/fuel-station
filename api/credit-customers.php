@@ -98,15 +98,24 @@ function cc_listing(PDO $db, int $branch, array $get): array {
     $openingFilterDebit = $openingTable ? ' AND (obd.opening_date IS NULL OR od.business_date > obd.opening_date)' : '';
     $openingFilterPay = $openingTable ? ' AND (obp.opening_date IS NULL OR c.received_at >= DATE_ADD(obp.opening_date,INTERVAL 1 DAY))' : '';
     $tempFilter = $tempColumn ? ' AND c.temporary_credit_id IS NULL ' : '';
+    // Cash Given (cash paid out to the customer) is owed back like a slip.
+    $cashReady = credit_cash_given_ready($db);
+    $cashGivenDebit = $cashReady ? " UNION ALL SELECT cg.indent_group_id, SUM(cg.amount) AS debits FROM credit_cash_given cg
+        INNER JOIN operational_days od ON od.id=cg.operational_day_id
+        " . ($openingTable ? ' LEFT JOIN credit_account_opening_balances obd ON obd.indent_group_id=cg.indent_group_id ' : '') . "
+        WHERE cg.status=1 AND cg.branch_id=? {$openingFilterDebit} GROUP BY cg.indent_group_id" : '';
     $obOuter = $openingTable ? ' LEFT JOIN credit_account_opening_balances ob ON ob.indent_group_id=ig.id ' : '';
     $from = " FROM indent_groups ig
       LEFT JOIN (
+        SELECT deb0.indent_group_id, SUM(deb0.debits) AS debits FROM (
         SELECT ic.indent_group_id, SUM(ROUND(ii.quantity * ii.rate,2)) AS debits
         FROM indent_issues ii
         INNER JOIN indent_customers ic ON ic.id=ii.indent_customer_id
         INNER JOIN operational_days od ON od.id=ii.operational_day_id
         {$obDebit}
         WHERE ii.status=1 AND od.branch_id=? {$openingFilterDebit} GROUP BY ic.indent_group_id
+        {$cashGivenDebit}
+      ) deb0 GROUP BY deb0.indent_group_id
       ) deb ON deb.indent_group_id=ig.id
       LEFT JOIN (
         SELECT c.indent_group_id, SUM(c.amount) AS credits FROM collections c {$obPay}
@@ -115,7 +124,7 @@ function cc_listing(PDO $db, int $branch, array $get): array {
       ) pay ON pay.indent_group_id=ig.id
       {$obOuter}
       WHERE ig.branch_id=?";
-    $params = [$branch,$branch,$branch];
+    $params = $cashReady ? [$branch,$branch,$branch,$branch] : [$branch,$branch,$branch];
     // KPI figures must represent all accounts in this branch, independently of filters.
     $openingExpr = $openingTable ? '(COALESCE(ob.opening_amount,0) * CASE WHEN ob.balance_side=2 THEN -1 ELSE 1 END)' : '0';
     $balance = "({$openingExpr}+COALESCE(deb.debits,0)-COALESCE(pay.credits,0))";

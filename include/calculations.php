@@ -43,7 +43,8 @@ function erp_calc_meter_net(float $opening,float $closing,float $testing): float
 // Cashier reconciliation. Keep operation order and rounding identical to posted logic.
 function erp_calc_cashier_expected(float $fuel, array $financial): float {
     $a=$financial['adjustment_sums'];
-    return round($fuel-$financial['credit_issued']+$financial['lube_sales']+$financial['credit_collections']+$a['office_given']-$a['cashier_expense']-$a['advance_returned'],2);
+    // Cash Given is cash paid out of the drawer to credit customers, so it is not in the drawer.
+    return round($fuel-$financial['credit_issued']-($financial['cash_given']??0)+$financial['lube_sales']+$financial['credit_collections']+$a['office_given']-$a['cashier_expense']-$a['advance_returned'],2);
 }
 function erp_calc_cashier_declared(array $tenders): float { return erp_calc_sum_amounts($tenders); }
 function erp_calc_cashier_difference(float $declared,float $expected): float { return round($declared-$expected,2); }

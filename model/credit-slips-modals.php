@@ -17,7 +17,7 @@ declare(strict_types=1);
  <?php foreach([
   ['csDetailNo','Slip No'],['csDetailDate','Date'],['csDetailAccount','Credit Customer'],['csDetailBeneficiary','Beneficiary'],
   ['csDetailProduct','Product'],['csDetailGun','Gun / Cashier'],['csDetailQuantity','Quantity (Litres)'],
-  ['csDetailRate','Rate / Litre'],['csDetailAmount','Amount'],['csDetailReceived','Cash Received'],
+  ['csDetailRate','Rate / Litre'],['csDetailAmount','Amount'],['csDetailReceived','Cash Given'],
   ['csDetailVehicle','Vehicle No'],['csDetailDriver','Driver'],['csDetailStatus','Status']
  ] as $row): ?><tr><th><?= web_h($row[1]) ?></th><td id="<?= web_h($row[0]) ?>">—</td></tr><?php endforeach; ?>
  </tbody></table></div></div>

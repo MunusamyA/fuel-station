@@ -66,7 +66,7 @@ function cs_business_stamp(string $date): string {return $date===cs_today()?cs_n
 function cs_closing_context(PDO $db,int $branch,string $date,string $ref,bool $write=false): array {
     require_permission('cashiers-on-duty.php',$write?ACTION_UPDATE:ACTION_VIEW);
     $id=decryptReference($ref,'employee-shift');
-    $q=$db->prepare('SELECT es.id,es.started_at,es.ended_at,'.duty_shift_end_sql('es').' AS shift_end_at,es.status,es.operational_day_id,od.business_date,od.status AS day_status FROM employee_shifts es JOIN operational_days od ON od.id=es.operational_day_id WHERE es.id=? AND od.branch_id=?'.($write?' FOR UPDATE':''));
+    $q=$db->prepare('SELECT es.id,es.employee_id,es.started_at,es.ended_at,'.duty_shift_end_sql('es').' AS shift_end_at,es.status,es.operational_day_id,od.business_date,od.status AS day_status FROM employee_shifts es JOIN operational_days od ON od.id=es.operational_day_id WHERE es.id=? AND od.branch_id=?'.($write?' FOR UPDATE':''));
     $q->execute([$id,$branch]);$d=$q->fetch(PDO::FETCH_ASSOC);
     if(!$d||(int)$d['status']!==1||$d['ended_at']!==null||(int)$d['day_status']!==1)cs_fail('Select an open cashier duty in this branch.',409);
     if($d['shift_end_at']!==null && $date>substr($d['shift_end_at'],0,10))cs_fail('Selected Working Date '.$date.' is after duty #'.$id.' configured shift closing '.$d['shift_end_at'].'. Correct the duty period first.',409);
@@ -142,6 +142,7 @@ function cs_list(PDO $db,int $branch,array $input): array {
        ii.status,ii.vehicle_no,ii.driver_name,ii.notes,ii.is_personal,
        ig.id AS group_id,ig.name AS customer_name,ic.name AS beneficiary_name,
        ft.name AS fuel_name,ft.id AS fuel_type_id,g.gun_code,e.name AS cashier_name,
+       '.(credit_cash_given_ready($db)?'COALESCE((SELECT SUM(cg.amount) FROM credit_cash_given cg WHERE cg.indent_issue_id=ii.id AND cg.status=1),0)':'0').' AS cash_given,
        COALESCE((SELECT SUM(c.amount) FROM collections c
           WHERE c.indent_issue_id=ii.id AND c.status=1),0) AS received_amount'.$fromSql.
        ' ORDER BY ii.issued_at DESC,ii.id DESC LIMIT 5000');
@@ -168,6 +169,12 @@ function cs_account_balance(PDO $db,int $branch,int $group): int {
        WHERE ic.indent_group_id=? AND od.branch_id=? AND ii.status=1';
     $args=[$group,$branch];if($openingDate){$sql.=' AND od.business_date>?';$args[]=$openingDate;}
     $q=$db->prepare($sql);$q->execute($args);$debits=(int)round((float)$q->fetchColumn()*100);
+    if(credit_cash_given_ready($db)){
+        // Cash Given paid out to the customer is owed back, like a slip.
+        $sql='SELECT COALESCE(SUM(cg.amount),0) FROM credit_cash_given cg JOIN operational_days od ON od.id=cg.operational_day_id WHERE cg.indent_group_id=? AND cg.branch_id=? AND cg.status=1';
+        $args=[$group,$branch];if($openingDate){$sql.=' AND od.business_date>?';$args[]=$openingDate;}
+        $q=$db->prepare($sql);$q->execute($args);$debits+=(int)round((float)$q->fetchColumn()*100);
+    }
     $sql='SELECT COALESCE(SUM(amount),0) FROM collections WHERE indent_group_id=? AND branch_id=? AND status=1';
     $args=[$group,$branch];
     if(cs_column($db,'collections','temporary_credit_id'))$sql.=' AND temporary_credit_id IS NULL';
@@ -186,18 +193,21 @@ function cs_post(PDO $db,array $access): never {
         if (!is_array($r)) cs_fail('Invalid credit slip row.');
         $no=$k+1;
         $beneficiary=cs_id($r['beneficiary_id']??null,'customer in row '.$no);
-        $fuel=cs_id($r['fuel_type_id']??null,'fuel in row '.$no);
-        $assignment=cs_id($r['assignment_id']??null,'gun/cashier in row '.$no);
-        $quantity=cs_dec($r['quantity']??'','Quantity on row '.$no,3,99999);
+        $cash=cs_dec($r['cash_given']??'0','Cash Given on row '.$no,2,99999999,true);
+        // Cash Given is cash paid out to the customer, not fuel. A row may carry only Cash Given.
+        $qtyRaw=is_scalar($r['quantity']??null)?trim((string)$r['quantity']):'';
+        $cashOnly=$cash>0 && preg_match('/^(?:0*(?:\.0*)?)?$/D',$qtyRaw)===1;
+        $fuel=$cashOnly?0:cs_id($r['fuel_type_id']??null,'fuel in row '.$no);
+        $assignment=$cashOnly&&in_array($r['assignment_id']??'',['',null,0,'0'],true)?0:cs_id($r['assignment_id']??null,'gun/cashier in row '.$no);
+        $quantity=$cashOnly?0:cs_dec($r['quantity']??'','Quantity on row '.$no,3,99999);
         $manual=cs_str((string)($r['issue_no']??''),'slip number',50);
         if ($manual!=='' && !preg_match('/^[\pL\pN_\/-]+$/uD',$manual))cs_fail('Slip number on row '.$no.' may contain letters, numbers, /, - and _.');
         $vehicle=cs_str((string)($r['vehicle_no']??''),'vehicle number',30);
         $driver=cs_str((string)($r['driver_name']??''),'driver name',150);
         $notes=cs_str((string)($r['notes']??''),'notes',255);
         $personal=in_array($r['is_personal']??0,[1,'1',true],true)?1:0;
-        $cash=cs_dec($r['cash_given']??'0','Cash Given on row '.$no,2,99999999,true);
-        $submitted[]=['beneficiary'=>$beneficiary,'fuel'=>$fuel,'assignment'=>$assignment,'qty'=>$quantity,'issue_no'=>$manual,
-            'vehicle'=>$vehicle?:null,'driver'=>$driver?:null,'notes'=>$notes?:null,'personal'=>$personal,'cash'=>$cash,'expected_cents'=>isset($r['expected_amount'])?cs_dec($r['expected_amount'],'Amount on row '.$no,2,99999999):null];
+        $submitted[]=['cash_only'=>$cashOnly,'beneficiary'=>$beneficiary,'fuel'=>$fuel,'assignment'=>$assignment,'qty'=>$quantity,'issue_no'=>$manual,
+            'vehicle'=>$vehicle?:null,'driver'=>$driver?:null,'notes'=>$notes?:null,'personal'=>$personal,'cash'=>$cash,'expected_cents'=>!$cashOnly&&isset($r['expected_amount'])&&$r['expected_amount']!==''?cs_dec($r['expected_amount'],'Amount on row '.$no,2,99999999):null];
     }
     $db->beginTransaction();
     try {
@@ -221,8 +231,15 @@ function cs_post(PDO $db,array $access): never {
         $priceQ=$db->prepare('SELECT fp.rate FROM fuel_prices fp JOIN fuel_types ft ON ft.id=fp.fuel_type_id
            WHERE fp.branch_id=? AND fp.fuel_type_id=? AND ft.company_id=? AND ft.status=1 AND fp.effective_at<=?
            ORDER BY fp.effective_at DESC,fp.id DESC LIMIT 1');
-        $cashMethodQ=$db->prepare("SELECT id FROM payment_methods WHERE status=1 AND method_code='CASH' AND (company_id=? OR company_id IS NULL) ORDER BY (company_id IS NOT NULL) DESC LIMIT 1");
-        $cashMethodQ->execute([$company]);$cashMethod=$cashMethodQ->fetchColumn();
+        $cashReady=credit_cash_given_ready($db);
+        if(!$cashReady&&array_filter($submitted,static fn($r)=>$r['cash']>0))cs_fail('Import sql/2026_12_16_credit_cash_given.sql before recording Cash Given.',409);
+        $cashPrefix='CG-'.str_replace('-','',$date).'-';$nextCash=1;
+        $lookupCash=null;
+        if($cashReady){
+            $q=$db->prepare('SELECT reference_no FROM credit_cash_given WHERE operational_day_id=? AND reference_no LIKE ?');$q->execute([$dayId,$cashPrefix.'%']);
+            foreach($q->fetchAll(PDO::FETCH_COLUMN) as $v)if(preg_match('/^'.preg_quote($cashPrefix,'/').'(\d{1,8})$/D',(string)$v,$m))$nextCash=max($nextCash,(int)$m[1]+1);
+            $lookupCash=$db->prepare('SELECT id FROM credit_cash_given WHERE operational_day_id=? AND reference_no=? AND indent_issue_id IS NULL LIMIT 1');
+        }
         $getNumber=$db->prepare('SELECT issue_no FROM indent_issues WHERE operational_day_id=? AND issue_no LIKE ? ORDER BY id DESC');
         $prefix='CR-'.str_replace('-','',$date).'-';$getNumber->execute([$dayId,$prefix.'%']);$next=1;
         foreach($getNumber->fetchAll(PDO::FETCH_COLUMN) as $v){
@@ -235,6 +252,33 @@ function cs_post(PDO $db,array $access): never {
             $groupsQ->execute([$r['beneficiary'],$branch]);$who=$groupsQ->fetch(PDO::FETCH_ASSOC);
             if(!$who || (int)$who['status']!==1 || (int)$who['customer_status']!==1)cs_fail('Row '.$n.': select an active branch credit customer.');
             $group=(int)$who['id'];
+            $limit=(int)round((float)$who['credit_limit']*100);
+            if($r['cash_only']){
+                // Cash only: no fuel, quantity or product. It belongs to the duty that paid the cash out.
+                if($duty){$shiftId=(int)$duty['id'];$employee=(int)$duty['employee_id'];$stamp=max($date.' 00:00:00',(string)$duty['started_at']);}
+                else{
+                    if(!$r['assignment'])cs_fail('Row '.$n.': select the gun / cashier who gave the cash.');
+                    $assignmentQ->execute([$r['assignment'],$dayId,$branch]);$assignment=$assignmentQ->fetch(PDO::FETCH_ASSOC);
+                    if(!$assignment)cs_fail('Row '.$n.': choose an active on-duty gun / cashier.');
+                    if($date<substr((string)$assignment['shift_started'],0,10))cs_fail('Row '.$n.': date '.$date.' is before the working date of duty #'.$assignment['employee_shift_id'].'.',409);
+                    $shiftId=(int)$assignment['employee_shift_id'];$employee=(int)$assignment['employee_id'];
+                    $stamp=max($date.' 00:00:00',(string)$assignment['started_at'],(string)$assignment['shift_started']);
+                }
+                $ref=$r['issue_no'];
+                if(!$ref){
+                    do{$ref=$cashPrefix.str_pad((string)$nextCash++,4,'0',STR_PAD_LEFT);$lookupCash->execute([$dayId,$ref]);}
+                    while($lookupCash->fetchColumn()!==false || isset($used['cg:'.mb_strtolower($ref)]));
+                }
+                $key='cg:'.mb_strtolower($ref);
+                if(isset($used[$key]))cs_fail('Cash Given number '.$ref.' was repeated in this batch.');
+                $used[$key]=true;
+                $lookupCash->execute([$dayId,$ref]);if($lookupCash->fetchColumn()!==false)cs_fail('Cash Given number '.$ref.' already exists for this day.',409);
+                if(!isset($balance[$group]))$balance[$group]=cs_account_balance($db,$branch,$group);
+                $balance[$group]+=$r['cash'];
+                if($limit>0 && $balance[$group]>$limit)cs_fail('Row '.$n.': '.$who['name'].' would exceed the credit limit.',409);
+                $validated[]=$r+['issue'=>$ref,'group'=>$group,'rate'=>'0.000','amount'=>'0.00','employee'=>$employee,'shift_id'=>$shiftId,'business_stamp'=>$stamp];
+                continue;
+            }
             $assignmentQ->execute([$r['assignment'],$duty?(int)$duty['id']:$dayId,$branch]);$assignment=$assignmentQ->fetch(PDO::FETCH_ASSOC);
             if(!$assignment || (int)$assignment['fuel_type_id']!==$r['fuel'])cs_fail('Row '.$n.': choose an active on-duty gun for the selected fuel.');
             // A slip belongs to the duty through its gun assignment and working date; the clock time is
@@ -257,8 +301,6 @@ function cs_post(PDO $db,array $access): never {
             $cents=intdiv($r['qty']*$mills+5000,10000);
             if($r['expected_cents']!==null && $r['expected_cents']!==$cents)cs_fail('Row '.$n.': fuel rate or quantity changed. Reload rates and verify the amount.',409);
             if($cents<1)cs_fail('Row '.$n.': calculated amount must exceed zero.');
-            if($r['cash']>$cents)cs_fail('Row '.$n.': Cash Given cannot exceed the slip amount.');
-            if($r['cash']>0 && $cashMethod===false)cs_fail('Configure an active CASH payment method before recording Cash Given.');
             $issue=$r['issue_no'];
             if(!$issue){
                 do{$issue=$prefix.str_pad((string)$next++,4,'0',STR_PAD_LEFT);$lookupIssue->execute([$dayId,$issue]);}
@@ -269,24 +311,27 @@ function cs_post(PDO $db,array $access): never {
             $used[$key]=true;
             $lookupIssue->execute([$dayId,$issue]);if($lookupIssue->fetchColumn()!==false)cs_fail('Slip number '.$issue.' already exists for this day.',409);
             if(!isset($balance[$group]))$balance[$group]=cs_account_balance($db,$branch,$group);
-            $balance[$group]+=$cents-$r['cash'];
-            $limit=(int)round((float)$who['credit_limit']*100);
+            // The customer owes the fuel amount plus any Cash Given paid out on the same row.
+            $balance[$group]+=$cents+$r['cash'];
             if($limit>0 && $balance[$group]>$limit)cs_fail('Row '.$n.': '.$who['name'].' would exceed the credit limit.',409);
             $validated[]=$r+['issue'=>$issue,'group'=>$group,'rate'=>cs_fmt($mills,3),'amount'=>cs_fmt($cents,2),
                 'employee'=>(int)$assignment['employee_id'],'shift_id'=>(int)$assignment['employee_shift_id'],'business_stamp'=>$from];
         }
         $insert=$db->prepare('INSERT INTO indent_issues (operational_day_id,indent_customer_id,assignment_id,issue_no,quantity,rate,issued_at,status,vehicle_no,driver_name,notes,is_personal) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)');
-        $cashInsert=$db->prepare('INSERT INTO collections (branch_id,operational_day_id,indent_group_id,received_by,receipt_no,amount,received_at,status,indent_issue_id'.($duty?',employee_shift_id':'').') VALUES (?,?,?,?,?,?,?,1,?'.($duty?',?':'').')');
-        $allocation=$db->prepare('INSERT INTO payment_allocations (collection_id,payment_method_id,amount,reference_no,reference_date,clearing_status) VALUES (?,?,?,NULL,?,2)');
+        $cashInsert=$cashReady?$db->prepare('INSERT INTO credit_cash_given (branch_id,operational_day_id,indent_group_id,indent_customer_id,indent_issue_id,employee_shift_id,given_by,reference_no,amount,given_at,status,vehicle_no,driver_name,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)'):null;
         $results=[];
         foreach($validated as $r){
+            if($r['cash_only']){
+                $cashInsert->execute([$branch,$dayId,$r['group'],$r['beneficiary'],null,$r['shift_id'],$r['employee'],$r['issue'],cs_fmt($r['cash'],2),$r['business_stamp'],$r['vehicle'],$r['driver'],$r['notes'],$actor]);
+                $results[]=['id'=>null,'cash_given_id'=>(int)$db->lastInsertId(),'slip_no'=>$r['issue'],'amount'=>'0.00','cash_given'=>cs_fmt($r['cash'],2)];
+                continue;
+            }
             $insert->execute([$dayId,$r['beneficiary'],$r['assignment'],$r['issue'],cs_fmt($r['qty'],3),$r['rate'],$r['business_stamp'],
                 $r['vehicle'],$r['driver'],$r['notes'],$r['personal']]);
             $id=(int)$db->lastInsertId();
             if($r['cash']>0){
-                $ref='CS-CASH-'.$id;
-                $cashArgs=[$branch,$dayId,$r['group'],$r['employee'],$ref,cs_fmt($r['cash'],2),$r['business_stamp'],$id];if($duty)$cashArgs[]=$r['shift_id'];$cashInsert->execute($cashArgs);
-                $allocation->execute([(int)$db->lastInsertId(),(int)$cashMethod,cs_fmt($r['cash'],2),$date]);
+                // Cash paid out to the customer on this slip: owed by the customer, taken from the cashier's drawer.
+                $cashInsert->execute([$branch,$dayId,$r['group'],$r['beneficiary'],$id,$r['shift_id'],$r['employee'],$r['issue'],cs_fmt($r['cash'],2),$r['business_stamp'],$r['vehicle'],$r['driver'],$r['notes'],$actor]);
             }
             $results[]=['id'=>$id,'slip_no'=>$r['issue'],'amount'=>$r['amount'],'cash_given'=>cs_fmt($r['cash'],2)];
         }

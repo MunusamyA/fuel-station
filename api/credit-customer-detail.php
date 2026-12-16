@@ -81,7 +81,14 @@ function cd_detail(PDO $db,int $branch,int $company,int $group,array $access): a
     if((int)$check->fetchColumn())$sql.=' AND temporary_credit_id IS NULL';
     if($cutoff){$sql.=' AND received_at > ?';$params[]=$cutoff.' 23:59:59';}
     $q=$db->prepare($sql);$q->execute($params);$paid=$q->fetch(PDO::FETCH_ASSOC)?:[];
-    $outstanding=$brought+(float)($debits['amount']??0)-(float)($paid['amount']??0);
+    // Cash Given (cash paid out to the customer) is owed back like a slip.
+    $cashGiven=0.;
+    if(credit_cash_given_ready($db)){
+        $sql='SELECT COALESCE(SUM(cg.amount),0) FROM credit_cash_given cg JOIN operational_days od ON od.id=cg.operational_day_id WHERE cg.indent_group_id=? AND cg.branch_id=? AND cg.status=1';
+        $params=[$group,$branch];if($cutoff){$sql.=' AND od.business_date>?';$params[]=$cutoff;}
+        $q=$db->prepare($sql);$q->execute($params);$cashGiven=(float)$q->fetchColumn();
+    }
+    $outstanding=$brought+(float)($debits['amount']??0)+$cashGiven-(float)($paid['amount']??0);
     $q=$db->prepare('SELECT COALESCE(SUM(amount),0) FROM credit_security_deposits WHERE indent_group_id=? AND branch_id=? AND status=1');$q->execute([$group,$branch]);$deposit=(string)$q->fetchColumn();
     $q=$db->prepare('SELECT id,name,vehicle_no,mobile,status FROM indent_customers WHERE indent_group_id=? ORDER BY id');$q->execute([$group]);$beneficiaries=$q->fetchAll(PDO::FETCH_ASSOC);
     $vehicles=[];foreach($beneficiaries as $r) {if(trim((string)$r['vehicle_no'])!=='')$vehicles[]=$r;}
@@ -110,7 +117,7 @@ function cd_detail(PDO $db,int $branch,int $company,int $group,array $access): a
     $months=[];for($i=0;$i<6;$i++){$m=$first->modify('+'.$i.' months');$key=$m->format('Y-m');$months[]=['month'=>$key,'label'=>$m->format('M Y'),'amount'=>$monthlyMap[$key]??'0.00'];}
     return ['customer'=>$g,'profile'=>$profile,'opening'=>$opening,'summary'=>[
          'outstanding'=>cd_money($outstanding),'posted_slips'=>(int)($debits['count']??0),'posted_sales'=>(string)($debits['amount']??'0'),
-         'collections'=>(string)($paid['amount']??'0'),'opening'=>cd_money($brought),'deposit'=>$deposit,
+         'collections'=>(string)($paid['amount']??'0'),'cash_given'=>cd_money($cashGiven),'opening'=>cd_money($brought),'deposit'=>$deposit,
          'vehicle_count'=>count($vehicles)],
          'vehicles'=>$vehicles,'books'=>$books,'discounts'=>$discounts,'fuels'=>$fuels,'lubes'=>$lubes,'methods'=>$methods,'deposits'=>$deposits,'months'=>$months,
          'allowed_actions'=>array_map('intval',$access['actions']),'business_date'=>cd_today()];

@@ -456,3 +456,18 @@ function save_form_uploads(string $field, string $folder, int $minFiles = 0, int
 
     return $saved;
 }
+
+/**
+ * Cash Given: cash a cashier pays OUT to a credit customer (not linked to fuel).
+ * It adds to the customer's dues and reduces the cashier's expected cash.
+ * Stored in credit_cash_given (sql/2026_12_16_credit_cash_given.sql); reads treat a missing table as zero.
+ */
+function credit_cash_given_ready(PDO $db): bool
+{
+    static $ready = null;
+    if ($ready === null) {
+        $q = $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='credit_cash_given'");
+        $ready = (int) $q->fetchColumn() === 1;
+    }
+    return $ready;
+}
