@@ -35,7 +35,7 @@ declare(strict_types=1);
         <div class="col"><label for="ccPayDate" class="form-label">Date *</label><input id="ccPayDate" type="date" class="form-control" required></div>
         <div class="col"><label for="ccPayTime" class="form-label">Time *</label><input id="ccPayTime" type="time" class="form-control" required></div>
         <div class="col"><label for="ccPayMethod" class="form-label">Payment Mode *</label><select id="ccPayMethod" class="form-select" required><option value="">Select Mode</option></select></div>
-        <div class="col"><label for="ccPayAmount" class="form-label">Amount *</label>
+        <div class="col-12" id="ccDenomWrap" hidden><details><summary class="fw-semibold">Currency denominations (optional)</summary><div id="ccDenomGrid" class="d-flex flex-wrap gap-2 py-2"></div><div class="small" id="ccDenomTotal"></div></details></div><div class="col"><label for="ccPayAmount" class="form-label">Amount *</label>
           <input id="ccPayAmount" type="text" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" class="form-control" placeholder="0.00" required></div>
         <div class="col"><label for="ccPayReference" class="form-label">Reference Number</label>
           <input id="ccPayReference" type="text" maxlength="100" class="form-control" autocomplete="off"></div>

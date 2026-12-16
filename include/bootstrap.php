@@ -65,6 +65,7 @@ if (is_file($autoload)) {
 
 require_once APP_ROOT . '/include/database.php';
 require_once APP_ROOT . '/include/functions.php';
+require_once APP_ROOT . '/include/calculations.php';
 require_once APP_ROOT . '/include/theme.php';
 require_once APP_ROOT . '/include/encryption.php';
 require_once APP_ROOT . '/include/auth.php';

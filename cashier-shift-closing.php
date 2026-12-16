@@ -1,6 +1,7 @@
 <?php
 /** Separate Cashier Shift Closing page. All calculations are validated again by the API. */
 declare(strict_types=1);
+header('Cache-Control: no-store, private');
 require_once __DIR__.'/include/web-config.php';
 $pageTitle='Cashier Shift Closing';
 ?>
@@ -255,11 +256,44 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
 .shift-close-page .sc-cash-table input{max-width:none;min-width:110px}
 .shift-close-page .sc-extra-payment summary{color:var(--bs-link-color,#2673bb);font-size:13px;cursor:pointer}
 .shift-close-page .sc-extra-payment[open]{padding:8px;background:var(--bs-tertiary-bg,#f5f7fa);border-radius:6px}
+/* Never show stale totals before the selected-date duty has been validated. */
+.shift-close-page.sc-date-unavailable > :not(.sc-reference-banner):not(#scAlert):not(script){display:none!important}
+
+.shift-close-page #scCreditSalesModal .modal-dialog{max-width:min(1580px,97vw);height:calc(100dvh - 2rem);margin:1rem auto}
+.shift-close-page #scCreditSalesModal .modal-content{max-height:100%;min-height:0}
+.shift-close-page #scCreditSalesModal .modal-body{max-height:none;min-height:0;overflow:auto}
+.shift-close-page #scCreditSalesModal .modal-header,.shift-close-page #scCreditSalesModal .modal-footer{flex-shrink:0}
+.sc-cs-toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:end;justify-content:space-between;padding:12px;border:1px solid var(--bs-border-color);border-radius:8px;background:var(--bs-tertiary-bg)}
+.sc-cs-disable{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 0}
+#scCsGrid{min-width:1250px;table-layout:fixed} #scCsGrid th,#scCsGrid td{padding:6px!important}
+#scCsGrid .form-control,#scCsGrid .form-select{min-width:0;max-width:none;width:100%;font-size:13px}
+#scCsGrid .sc-cs-rate{display:block;font-size:11px;white-space:normal}
+#scCsGrid th:nth-child(1){width:120px} #scCsGrid th:nth-child(2){width:220px} #scCsGrid th:nth-child(3){width:190px}
+#scCreditSalesModal .sc-cs-error{white-space:normal;overflow-wrap:anywhere} #scCreditSalesModal [hidden]{display:none!important}
+@media(max-width:760px){.shift-close-page #scCreditSalesModal .modal-dialog{height:calc(100dvh - 1rem);margin:.5rem auto}.sc-cs-toolbar>*{flex:1 1 145px}}
+
+/* Credit-customer quick add: child dialog within the existing Bootstrap focus trap. */
+#scCreditSalesModal .modal-content{position:relative}
+#scCsCustomerPopup{position:absolute;inset:0;z-index:10;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center;padding:18px;overflow:hidden}
+#scCsCustomerPopup .sc-customer-dialog{width:min(750px,100%);max-height:100%;min-height:0;display:flex;flex-direction:column;background:var(--bs-body-bg,#fff);color:var(--bs-body-color,#182333);border:2px solid #e83e98;border-radius:14px;box-shadow:0 18px 52px #0004;overflow:hidden;margin:0}
+#scCsCustomerPopup .sc-customer-heading{position:relative;flex:none;padding:18px 44px;border-bottom:1px solid var(--bs-border-color);text-align:center}
+#scCsCustomerPopup .sc-customer-heading h5{font-size:clamp(19px,2.2vw,28px);font-weight:500;display:flex;align-items:center;justify-content:center;gap:8px;margin:0}
+#scCsCustomerPopup .sc-customer-heading img{width:54px;height:54px;object-fit:contain}
+#scCsCustomerPopup .sc-customer-heading .btn-close{position:absolute;right:16px;top:20px}
+#scCsCustomerPopup .sc-customer-body{min-height:0;overflow:auto;padding:18px 20px}
+#scCsCustomerPopup .sc-customer-table{table-layout:fixed;width:100%;color:inherit}
+#scCsCustomerPopup .sc-customer-table th{background:#20b1ce;color:#102c40;font-weight:700;padding:12px 10px;border:0}
+#scCsCustomerPopup .sc-customer-table th:first-child{width:22%}
+#scCsCustomerPopup .sc-customer-table td{vertical-align:middle;padding:12px 10px;border:0;background:transparent;color:inherit}
+#scCsCustomerPopup .sc-customer-table input{width:100%;min-width:0;max-width:none;min-height:42px;border-radius:4px}
+#scCsCustomerPopup .sc-customer-footer{flex:none;text-align:center;padding:16px 20px 20px}
+#scCsCustomerPopup .sc-customer-footer button{min-width:185px;max-width:100%;font-weight:700}
+@media(max-width:760px){#scCsCustomerPopup{padding:8px}#scCsCustomerPopup .sc-customer-heading{padding:12px 35px}#scCsCustomerPopup .sc-customer-heading img{width:36px;height:36px}#scCsCustomerPopup .sc-customer-body{padding:10px}#scCsCustomerPopup .sc-customer-table td{padding:8px 5px}#scCsCustomerPopup .sc-customer-table th:first-child{width:20%}#scCsCustomerPopup .sc-customer-footer{padding:10px}}
 </style>
 </head><body><div class="app-shell">
 <?php require __DIR__.'/include/sidebar.php'; ?>
 <main class="main-stage"><?php require __DIR__.'/include/topbar.php'; ?>
-<section class="page-content shift-close-page">
+<section class="page-content shift-close-page sc-date-unavailable">
 <script src="assets/js/toaster.js"></script><script src="assets/js/app.js"></script><script src="assets/js/theme.js"></script><script src="assets/js/layout.js"></script>
 <!-- Reference layout: Back / centered title / Duty History -->
 <div class="sc-reference-banner sc-no-print">
@@ -304,11 +338,6 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
    <div class="sc-summary-row"><span class="sc-summary-name"><img class="sc-pic" src="assets/img/shift/lube.webp" alt=""><span class="sc-summary-label">Lube Sales</span></span><div class="text-end"><span class="sc-amount" id="scLubeTotal">₹0.00</span><button id="scOpenLube" type="button" class="btn btn-link btn-sm sc-no-print">Add</button></div></div>
    <div class="sc-summary-row"><span class="sc-summary-name"><img class="sc-pic" src="assets/img/shift/cash.webp" alt=""><span class="sc-summary-label">Office Amount Given</span></span><div class="text-end"><span class="sc-amount" id="scOfficeTotal">₹0.00</span><button class="btn btn-link btn-sm sc-no-print" data-adjust="office_given" type="button">Add</button></div></div>
    <div class="sc-summary-row"><span class="sc-summary-name"><img class="sc-pic" src="assets/img/shift/credit.webp" alt=""><span class="sc-summary-label">Credit Collections</span></span><div class="text-end"><span class="sc-amount" id="scCollections">₹0.00</span><button id="scOpenCredit" class="btn btn-link btn-sm sc-no-print" type="button">Add</button></div></div>
-   <details class="sc-math-breakdown" hidden><summary>Reconciliation Deductions / Returns <strong id="scOtherAdjustments" class="float-end">₹0.00</strong></summary>
-   <div class="sc-summary-row"><span class="sc-summary-name"><img class="sc-pic" src="assets/img/shift/credit.webp" alt=""><span class="sc-summary-label">Credit Fuel Issued (subtract)</span></span><span class="sc-amount" id="scCreditIssued">₹0.00</span></div>
-   <div class="sc-summary-row"><span class="sc-summary-name"><img class="sc-pic" src="assets/img/shift/expense.webp" alt=""><span class="sc-summary-label">Cashier Expenses (subtract)</span></span><div class="text-end"><span class="sc-amount" id="scExpenses">₹0.00</span><button class="btn btn-link btn-sm sc-no-print" data-adjust="cashier_expense" type="button">View / Add</button></div></div>
-   <div class="sc-summary-row"><span class="sc-summary-name"><img class="sc-pic" src="assets/img/shift/cash.webp" alt=""><span class="sc-summary-label">Advance Returned (subtract)</span></span><div class="text-end"><span class="sc-amount" id="scAdvance">₹0.00</span><button class="btn btn-link btn-sm sc-no-print" data-adjust="advance_returned" type="button">View / Add</button></div></div>
-   </details>
    <div class="sc-summary-row"><strong>Grand Total</strong><strong class="sc-amount" id="scExpected">₹0.00</strong></div>
 
    </div></div>
@@ -316,23 +345,23 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
    <div class="sc-tile sc-cash-section"><div class="sc-title sc-title-center">CASH RECEIVED <img class="sc-pic" src="assets/img/shift/cash.webp" alt=""></div><div class="sc-tile-content">
     <div class="sc-cash-overview"><strong id="scCashHandover">₹0.00</strong><button type="button" class="btn sc-green sc-no-print" data-adjust="cash_handover"><img class="sc-btn-pic" src="assets/img/shift/cash.webp" alt=""> Add Cash Received</button></div>
     <div id="scCashEmpty" class="sc-cash-empty" hidden>You Have Not Received Any Cash Amount From Your Cashier</div>
-    <div class="table-responsive mt-3" id="scCashHistoryWrap"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Date</th><th>Amount</th><th>Notes</th></tr></thead><tbody id="scCashList"></tbody></table></div>
+    <div class="table-responsive mt-3" id="scCashHistoryWrap"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Date</th><th>Amount</th><th>Notes</th><th class="sc-no-print">Actions</th></tr></thead><tbody id="scCashList"></tbody></table></div>
    </div></div>
  </div>
  <div class="col-xl-6"><div class="sc-tile sc-collection-section"><div class="sc-title sc-title-center"><img class="sc-pic" src="assets/img/shift/cash.webp" alt=""><span class="sc-heading-action">Enter Collection Details</span><button type="button" id="scClosingNotesOpen" class="btn btn-outline-secondary btn-sm sc-no-print ms-auto">Notes</button></div>
    <div class="sc-tile-content"><div class="sc-tender-summary" id="scTenderSummary" aria-live="polite"></div>
     <div class="sc-total mt-3"><div class="sc-summary-row"><strong><i data-lucide="check-circle" class="text-success"></i> You Totally Received:</strong><strong id="scDeclared" class="sc-amount">₹0.00</strong></div>
       <div class="sc-summary-row"><strong id="scDifferenceLabel">Cashier Shortage Amt:</strong><strong id="scDifference" class="sc-amount">₹0.00</strong></div>
-      <div class="sc-summary-row"><strong>Grand Total</strong><strong id="scGrand" class="sc-amount">₹0.00</strong></div>
+      <div class="sc-summary-row"><strong>Net Collection Due</strong><strong id="scGrand" class="sc-amount">₹0.00</strong></div>
       <div id="scFinalWarning" class="sc-warning"></div>
-      <div class="sc-actions justify-content-center sc-no-print mt-3"><button id="scSaveDraft" class="d-none" type="button" hidden>Save Draft</button><button id="scEndDuty" class="btn sc-green sc-end-duty" type="button"><i data-lucide="check"></i> End Duty</button></div>
+      <input type="hidden" id="scActualClosingDate"><input type="hidden" id="scActualClosingTime"><div class="sc-actions justify-content-center sc-no-print mt-3"><button id="scSaveDraft" class="d-none" type="button" hidden>Save Draft</button><button id="scEndDuty" class="btn sc-green sc-end-duty" type="button"><i data-lucide="check"></i> End Duty</button></div>
     </div>
 
    </div></div>
  </div>
 </div>
 <details class="sc-tile sc-source-details" hidden><summary class="sc-title"><img src="assets/img/shift/receipt.webp" class="sc-pic" alt=""> Shift Transactions & Supporting Records </summary>
- <div class="sc-tile-content"><div class="table-responsive"><table class="table table-sm table-hover sc-table"><thead><tr><th>Type</th><th>Reference / Details</th><th>Amount</th></tr></thead><tbody id="scSources"></tbody></table></div>
+ <div class="sc-tile-content"><div class="table-responsive"><table class="table table-sm table-hover sc-table"><thead><tr><th>Type</th><th>Reference / Details</th><th>Amount</th><th class="sc-no-print">Actions</th></tr></thead><tbody id="scSources"></tbody></table></div>
  <div class="sc-actions sc-no-print mt-2"><button class="btn btn-outline-secondary btn-sm" id="scLinkExisting" type="button"><i data-lucide="link"></i> Link Existing Transaction</button>
  </div></div></details>
 <div class="sc-reference-downloads sc-no-print">
@@ -354,6 +383,7 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
    <div class="sc-edit-row" data-edit-field="mobile" hidden><label class="form-label fw-semibold" for="scHeaderMobile">Cashier Mobile</label><input class="form-control" id="scHeaderMobile" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit mobile number"></div>
    <div data-reason-wrap><label class="form-label fw-semibold mt-2" for="scHeaderReason">Reason for Change *</label><textarea class="form-control" id="scHeaderReason" rows="2" maxlength="255" placeholder="Reason for correcting active duty details"></textarea></div>
    <div class="small text-warning-emphasis mt-2" id="scHeaderRule" hidden></div>
+   <div id="scLegacyReceiptReview" class="border rounded p-2 mt-2" hidden><div class="fw-semibold text-danger">Review saved cash handovers</div><div id="scLegacyReceiptList" class="small mb-2"></div><div class="form-check"><input type="checkbox" id="scLegacyReceiptConfirm" class="form-check-input"><label for="scLegacyReceiptConfirm" class="form-check-label small">I confirm these handovers belong to the corrected working date and their saved timestamps are not the actual operating times. Use the corrected shift's opening as the operational timestamp; retain the original timestamps in the audit history.</label></div></div>
   </div>
   <div class="modal-footer justify-content-center"><button type="button" class="btn btn-danger" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn sc-green" id="scHeaderReview">Review Change</button></div>
  </form></div>
@@ -426,11 +456,40 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
   <div class="modal-body"><div class="sc-bank-options" id="scBankMethodOptions"></div></div>
  </div></div>
 </div>
-<div class="modal fade sc-pop sc-section-modal" id="scCreditSalesModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+<div class="modal fade sc-pop sc-section-modal" id="scCreditSalesModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
  <div class="modal-header"><div class="sc-modal-person"><img class="sc-mini-avatar sc-cashier-photo" src="assets/img/shift/cashier.webp" alt=""><strong class="sc-cashier-name"></strong></div><h5 class="modal-title"><img src="assets/img/shift/credit.webp" alt=""> Credit Sales</h5><span class="sc-duty-date small fw-semibold"></span><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
- <div class="modal-body"><div class="sc-credit-top"><strong>Credit Sales Total: <span class="sc-amount" id="scCreditIssuedModalTotal">₹0.00</span></strong><a class="btn sc-green btn-sm sc-no-print" id="scAddCreditSlip" href="credit-slips.php">Add Credit Slip</a></div>
+ <div class="modal-body">
+ <div id="scCsAlert" class="alert sc-cs-error" role="alert" hidden></div>
+ <div id="scCsEntry" hidden>
+ <div class="sc-cs-toolbar"><button type="button" class="btn sc-green" id="scCsAddCustomer">+ Add New Credit Customer</button>
+ <div><label class="form-label fw-semibold" for="scCsCount">Select No of Lines</label><select class="form-select" id="scCsCount"><option>5</option><option selected>10</option><option>15</option><option>20</option><option>25</option><option>30</option><option>50</option></select></div>
+ <div><label class="form-label" for="scCsSearch">Search Credit Customer</label><input class="form-control" id="scCsSearch" type="search" placeholder="Name or vehicle"></div>
+ <button type="button" class="btn sc-green" id="scCsMore">+ Add New Credit Slips</button></div>
+
+ <div class="sc-cs-disable"><strong>Disable Fields?</strong>
+ <label class="form-check mb-0"><input type="checkbox" class="form-check-input sc-cs-disable-check" value="issue"><span class="form-check-label">Credit No</span></label><label class="form-check mb-0"><input type="checkbox" class="form-check-input sc-cs-disable-check" value="customer"><span class="form-check-label">Customer Name</span></label><label class="form-check mb-0"><input type="checkbox" class="form-check-input sc-cs-disable-check" value="product"><span class="form-check-label">Product</span></label><label class="form-check mb-0"><input type="checkbox" class="form-check-input sc-cs-disable-check" value="vehicle"><span class="form-check-label">Veh No</span></label><label class="form-check mb-0"><input type="checkbox" class="form-check-input sc-cs-disable-check" value="qty"><span class="form-check-label">Quantity</span></label><label class="form-check mb-0"><input type="checkbox" class="form-check-input sc-cs-disable-check" value="amount"><span class="form-check-label">Amount</span></label><label class="form-check mb-0"><input type="checkbox" class="form-check-input sc-cs-disable-check" value="cash"><span class="form-check-label">Cash Given</span></label>
+ </div><p class="small text-muted mb-2">Blank rows are ignored. Disabled fields retain their values; required fields must still be supplied. Credit No may be left blank for automatic numbering. Amount entry is rounded to the nearest representable 0.001 L. Cash Given is a customer payment, not a second cash handover.</p>
+ <div class="table-responsive"><table class="table sc-table sc-section-table" id="scCsGrid"><thead><tr><th>Credit No</th><th>Credit Customer *</th><th>Product *</th><th>Qty (L) *</th><th>Amount (₹) *</th><th>Vehicle No</th><th>Cash Given</th><th>Driver Name</th></tr></thead><tbody id="scCsRows"></tbody></table></div>
+ <div class="d-flex gap-3 justify-content-end flex-wrap mb-3"><strong>Entry Total: <span id="scCsTotal">₹0.00</span></strong><strong>Cash Given: <span id="scCsCashTotal">₹0.00</span></strong><strong>Credit Due: <span id="scCsDue">₹0.00</span></strong></div>
+ </div>
+ <div class="sc-credit-top"><strong>Saved Credit Sales Total: <span class="sc-amount" id="scCreditIssuedModalTotal">₹0.00</span></strong></div>
  <div id="scCreditEmpty" class="text-muted text-center py-3" hidden>No credit sales recorded for this duty.</div>
- <div class="table-responsive sc-credit-table" id="scCreditIssuedTable"><table class="table sc-table table-sm"><thead><tr><th>SL No</th><th>Credit No</th><th>Gun</th><th>Qty</th><th>Amount</th><th>Date</th></tr></thead><tbody id="scCreditIssuedRows"></tbody></table></div></div>
+ <div class="table-responsive sc-credit-table" id="scCreditIssuedTable"><table class="table sc-table table-sm"><thead><tr><th>SL No</th><th>Credit No</th><th>Customer</th><th>Product</th><th>Qty</th><th>Amount</th><th>Cash Given</th><th>Vehicle / Driver</th><th>Date</th><th>Actions</th></tr></thead><tbody id="scCreditIssuedRows"></tbody></table></div></div>
+ <div class="modal-footer justify-content-between"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button><button type="button" class="btn sc-green" id="scSaveCreditBatch" hidden>Save Credit Sales</button></div>
+ <div id="scCsCustomerPopup" class="sc-customer-overlay" hidden>
+  <form id="scCsCustomerForm" class="sc-customer-dialog" role="dialog" aria-modal="true" aria-labelledby="scCsCustomerTitle">
+   <div class="sc-customer-heading"><h5 id="scCsCustomerTitle"><img src="assets/img/menu/credit-customers.webp" alt=""> Add Credit Customer</h5><button type="button" class="btn-close" id="scCsCustomerCancel" aria-label="Close add credit customer"></button></div>
+   <div class="sc-customer-body">
+    <div id="scCsCustomerAlert" class="alert sc-cs-error" role="alert" hidden></div>
+    <table class="table sc-customer-table mb-0"><thead><tr><th scope="col">SL No</th><th scope="col">Customer Name</th></tr></thead><tbody>
+    <?php for ($customerRow = 1; $customerRow <= 5; $customerRow++): ?>
+      <tr><td><?= $customerRow ?></td><td><input type="text" name="customer_names[]" id="scCsCustomerName<?= $customerRow ?>" class="form-control sc-customer-name" maxlength="150" placeholder="Customer Name" aria-label="Customer name <?= $customerRow ?>" autocomplete="off"></td></tr>
+    <?php endfor; ?>
+    </tbody></table>
+   </div>
+   <div class="sc-customer-footer"><button type="submit" class="btn sc-green" id="scSaveCreditCustomers">✓ SAVE</button></div>
+  </form>
+ </div>
 </div></div></div>
 <div class="modal fade sc-pop sc-section-modal" id="scClosingNotesModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form id="scNotesForm" class="modal-content"><div class="modal-header"><h5 class="modal-title">Closing Notes</h5><button class="btn-close" data-bs-dismiss="modal" type="button" aria-label="Close"></button></div><div class="modal-body"><textarea id="scNotes" class="form-control" rows="3" maxlength="1000"></textarea></div><div class="modal-footer"><button class="btn btn-danger" data-bs-dismiss="modal" type="button">Close</button><button type="submit" class="btn sc-green" id="scNotesSave">Save</button></div></form></div></div>
 <div id="scTenderInputs" hidden aria-hidden="true"></div>
@@ -438,18 +497,17 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
 <div class="modal fade sc-pop" id="scAdjustmentModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form class="modal-content" id="scAdjustmentForm"><div class="modal-header"><h5 class="modal-title" id="scAdjustmentTitle">Add Amount</h5><button class="btn-close" data-bs-dismiss="modal" type="button" aria-label="Close"></button></div>
  <div class="modal-body"><div class="mb-3"><label class="form-label">Amount (₹) *</label><input class="form-control" id="scAdjustAmount" type="number" min="0.01" step="0.01" required></div>
  <div class="mb-3"><label class="form-label">Payment Method *</label><select id="scAdjustMethod" class="form-select" required></select></div>
- <div class="mb-3" id="scHandoverEmployeeWrap" hidden><label class="form-label">Received By (Office / Manager) *</label><select id="scHandoverEmployee" class="form-select"></select></div>
  <div class="mb-3"><label class="form-label">Reference No.</label><input class="form-control" id="scAdjustRef" maxlength="100"></div>
- <div><label class="form-label">Description / Notes</label><textarea class="form-control" rows="2" id="scAdjustNotes" maxlength="255"></textarea></div></div>
+ <div><label class="form-label">Description / Notes</label><textarea class="form-control" rows="2" id="scAdjustNotes" maxlength="255"></textarea></div><div class="sc-ledger mt-3"><h5>Saved Entries</h5><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>Date</th><th>Amount</th><th>Notes</th><th>Actions</th></tr></thead><tbody id="scOfficeHistory"></tbody></table></div></div></div>
  <div class="modal-footer"><button class="btn btn-outline-secondary" data-bs-dismiss="modal" type="button">Cancel</button><button class="btn btn-success" type="submit">Save Entry</button></div></form></div></div>
 <div class="modal fade sc-pop" id="scLubeModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><form id="scLubeForm" class="modal-content"><div class="modal-header"><h5 class="modal-title"><img src="assets/img/shift/lube.webp" class="sc-pic" alt=""> Add Lubes Sales</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
- <div class="modal-body"><div class="table-responsive"><table class="table sc-table table-sm"><thead><tr><th>Product</th><th>Table Stock</th><th>Qty Sold</th><th>Price</th><th>Mode</th></tr></thead><tbody id="scLubeProducts"></tbody></table></div></div>
+ <div class="modal-body"><div class="table-responsive"><table class="table sc-table table-sm"><thead><tr><th>Product</th><th>Table Stock</th><th>Qty Sold</th><th>Price</th><th>Mode</th></tr></thead><tbody id="scLubeProducts"></tbody></table></div><div class="sc-ledger mt-3"><h5>Saved Lubes Sales</h5><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>Reference</th><th>Product</th><th>Qty</th><th>Rate</th><th>Total</th><th>Actions</th></tr></thead><tbody id="scLubeHistory"></tbody></table></div></div></div>
  <div class="modal-footer"><a href="lubes-sales.php" class="btn btn-outline-secondary">Open Full Lubes Sales</a><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-success">Save & Link Sale</button></div></form></div></div>
 <div class="modal fade sc-pop" id="scCreditModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form id="scCreditForm" class="modal-content"><div class="modal-header"><h5 class="modal-title"><img src="assets/img/shift/credit.webp" class="sc-pic" alt=""> Credit Payment Collection</h5><button class="btn-close" data-bs-dismiss="modal" type="button"></button></div>
  <div class="modal-body"><div class="mb-3"><label class="form-label">Credit Customer *</label><select id="scCreditCustomer" class="form-select" required></select></div>
  <div class="mb-3"><label class="form-label">Payment Method *</label><select id="scCreditMethod" class="form-select" required></select></div>
  <div class="mb-3"><label class="form-label">Amount *</label><input id="scCreditAmount" class="form-control" type="number" min="0.01" step="0.01" required></div>
- <div class="mb-3"><label class="form-label">Reference No.</label><input id="scCreditRef" class="form-control" maxlength="100"></div></div>
+ <div class="mb-3"><label class="form-label">Reference No.</label><input id="scCreditRef" class="form-control" maxlength="100"></div><div class="sc-ledger mt-3"><h5>Saved Credit Collections</h5><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>Receipt</th><th>Amount</th><th>Actions</th></tr></thead><tbody id="scCollectionHistory"></tbody></table></div></div></div>
  <div class="modal-footer"><a class="btn btn-outline-secondary" href="credit-payments.php">Full Payments Page</a><button class="btn sc-green" type="submit">Add Payment Collection</button></div></form></div></div>
 <div class="modal fade sc-pop" id="scLinkModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form id="scLinkForm" class="modal-content"><div class="modal-header"><h5 class="modal-title">Link Posted Transaction</h5><button class="btn-close" type="button" data-bs-dismiss="modal"></button></div><div class="modal-body">
  <label class="form-label">Transaction Type</label><select id="scLinkKind" class="form-select mb-3"><option value="lube_sale">Lube Sale</option><option value="collection">Credit Collection</option></select>
@@ -459,29 +517,29 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
 <div class="modal fade sc-pop" id="scReadingsModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><form class="modal-content" id="scReadingsForm">
  <div class="modal-header"><h5 class="modal-title"><img src="assets/img/shift/gun.webp" alt=""> Change Readings</h5><button class="btn-close" data-bs-dismiss="modal" type="button" aria-label="Close"></button></div>
  <div class="modal-body"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2"><button type="button" id="scRateOpen" class="btn btn-outline-primary btn-sm">Duty Price Change</button></div>
- <div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Gun / Fuel</th><th>Opening</th><th>Closing Reading</th><th>Testing (L)</th></tr></thead><tbody id="scReadingEditRows"></tbody></table></div><div class="sc-warning" id="scReadingError"></div></div>
+ <div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Gun / Fuel</th><th>Opening</th><th>Closing Reading</th><th>Testing (L)</th></tr></thead><tbody id="scReadingEditRows"></tbody></table></div><div id="scTestingPeriods" class="mt-3"></div><div class="sc-warning" id="scReadingError"></div></div>
  <div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancel</button><button class="btn sc-green" type="submit">Save Readings</button></div></form></div></div>
 <div class="modal fade sc-pop" id="scCashModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><form class="modal-content" id="scCashForm">
  <div class="modal-header"><img class="sc-mini-avatar sc-cashier-photo" src="assets/img/shift/cashier.webp" alt=""><h5 class="modal-title"><img src="assets/img/shift/cash.webp" alt=""> Add New Cash Received</h5><button class="btn-close" data-bs-dismiss="modal" type="button" aria-label="Close"></button></div>
  <div class="modal-body"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2"><span class="fw-semibold sc-cashier-name"></span><span class="small text-muted sc-duty-date"></span></div>
 
- <div class="d-flex align-items-end gap-2 flex-wrap mb-2"><label class="form-label fw-semibold mb-0">Cash Declared (₹)<input type="number" id="scCashDeclaredInput" min="0" step=".01" class="form-control form-control-sm mt-1" style="width:180px"></label><button type="button" id="scCashDeclaredSave" class="btn btn-success btn-sm">Save Declaration</button></div>
- <div class="d-flex gap-2 align-items-center mb-2"><label class="form-label mb-0 fw-semibold">Received by *</label><select class="form-select form-select-sm" id="scCashReceiver" style="max-width:280px" required></select><button type="button" id="scDenomButton" class="btn btn-outline-secondary btn-sm">🧮 Currency denominations</button></div>
- <div id="scDenomPanel" class="sc-ledger" hidden><strong class="d-block mb-2">Denomination Calculator (₹)</strong><div id="scDenomGrid" class="sc-denom-grid"></div><div class="d-flex justify-content-between align-items-center mt-2"><strong id="scDenomTotal">₹0.00</strong><button class="btn btn-outline-success btn-sm" type="button" id="scApplyDenom">Use this amount</button></div></div>
- <div class="table-responsive"><table class="table table-sm sc-table sc-cash-table"><thead><tr><th>Date *</th><th>Amount</th></tr></thead><tbody id="scCashEntryRows"></tbody></table></div>
+ <div class="small text-muted mb-2">Saved cash receipts automatically update the Cash collection total.</div>
+ <div class="d-flex gap-2 align-items-center mb-2"><button type="button" id="scDenomButton" class="btn btn-outline-secondary btn-sm">🧮 Currency denominations</button></div>
+ <div id="scDenomPanel" class="sc-ledger" hidden><strong class="d-block mb-2" id="scDenomTitle">Denomination Calculator (₹)</strong><div id="scDenomGrid" class="sc-denom-grid"></div><div class="d-flex justify-content-between align-items-center mt-2"><strong id="scDenomTotal">₹0.00</strong><button class="btn btn-outline-success btn-sm" type="button" id="scApplyDenom">Use this amount</button></div></div>
+ <div class="table-responsive"><table class="table table-sm sc-table sc-cash-table"><thead><tr><th>Date *</th><th>Amount</th><th>Denominations</th></tr></thead><tbody id="scCashEntryRows"></tbody></table></div>
  <div class="mb-2"><label class="form-label fw-semibold" for="scCashBatchNotes">Notes</label><textarea id="scCashBatchNotes" class="form-control" maxlength="255" rows="2"></textarea></div>
  <button class="btn btn-outline-primary btn-sm" type="button" id="scAddCashRow" hidden>+ Add Another Row</button>
- <div class="sc-ledger"><h5>Cash Received: <span id="scCashModalTotal">₹0.00</span></h5><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Date</th><th>Amount</th><th>Notes</th></tr></thead><tbody id="scCashModalHistory"></tbody></table></div></div></div>
+ <div class="sc-ledger"><h5>Cash Received: <span id="scCashModalTotal">₹0.00</span></h5><div class="small mb-2" id="scDenomSummary"></div><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Date</th><th>Amount</th><th>Notes</th><th class="sc-no-print">Actions</th></tr></thead><tbody id="scCashModalHistory"></tbody></table></div></div></div>
  <div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Close</button><button class="btn sc-green" type="submit">Save</button></div></form></div></div>
 <div class="modal fade sc-pop" id="scAdvanceModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-lg modal-dialog-centered"><form class="modal-content" id="scAdvanceForm"><div class="modal-header"><h5 class="modal-title"><img src="assets/img/shift/cash.webp" alt=""> Advance Amount Returned to Office</h5><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
  <div class="modal-body"><div class="d-flex align-items-center gap-2 mb-2"><img class="sc-mini-avatar sc-cashier-photo" src="assets/img/shift/cashier.webp" alt=""><strong class="sc-cashier-name"></strong><span class="ms-auto small sc-duty-date"></span></div><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Amount</th><th>Notes</th></tr></thead><tbody><tr><td>1</td><td><input id="scAdvanceAmount" class="form-control" type="number" min="0.01" step="0.01" required></td><td><input id="scAdvanceNotes" class="form-control" maxlength="255"></td></tr></tbody></table></div><details class="mt-2 sc-extra-payment"><summary>Payment Method</summary><div class="row g-2 mt-1"><div class="col-sm-5"><select id="scAdvanceMethod" class="form-select" required></select></div><div class="col-sm-7"><input id="scAdvanceRef" class="form-control" maxlength="100" placeholder="Reference number"></div></div></details>
- <div class="sc-ledger"><h5>Advance Returned: <span id="scAdvanceModalTotal">₹0.00</span></h5><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Amount</th><th>Notes</th><th>Date</th></tr></thead><tbody id="scAdvanceHistory"></tbody></table></div></div></div>
+ <div class="sc-ledger"><h5>Advance Returned: <span id="scAdvanceModalTotal">₹0.00</span></h5><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Amount</th><th>Notes</th><th>Date</th><th>Actions</th></tr></thead><tbody id="scAdvanceHistory"></tbody></table></div></div></div>
  <div class="modal-footer"><button class="btn btn-outline-secondary" data-bs-dismiss="modal" type="button">Close</button><button class="btn sc-green" type="submit">Submit</button></div></form></div></div>
 <div class="modal fade sc-pop" id="scExpenseModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><form class="modal-content" id="scExpenseForm"><div class="modal-header"><h5 class="modal-title"><img src="assets/img/shift/expense.webp" alt=""> Cashier Expenses</h5><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
  <div class="modal-body"><div class="d-flex justify-content-between gap-2 flex-wrap mb-2 align-items-center"><div><strong class="sc-cashier-name"></strong> <span class="small sc-duty-date"></span></div><button id="scExpenseManage" type="button" class="btn btn-outline-success btn-sm">Add or Edit Expense Name</button></div>
  
  <div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Expense Type</th><th>Amount</th><th>Notes</th></tr></thead><tbody id="scExpenseRows"></tbody></table></div><details class="mt-2 sc-extra-payment"><summary>Payment Method</summary><div class="row g-2 mt-1"><div class="col-sm-5"><select id="scExpensePaymentMethod" class="form-select" required></select></div><div class="col-sm-7"><input id="scExpenseRef" class="form-control" maxlength="100" placeholder="Reference number"></div></div></details>
- <div class="sc-ledger"><h5>Expenses List: <span id="scExpenseModalTotal">₹0.00</span></h5><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Expense Type</th><th>Amount</th><th>Notes</th></tr></thead><tbody id="scExpenseHistory"></tbody></table></div></div></div>
+ <div class="sc-ledger"><h5>Expenses List: <span id="scExpenseModalTotal">₹0.00</span></h5><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>SL No</th><th>Expense Type</th><th>Amount</th><th>Notes</th><th>Actions</th></tr></thead><tbody id="scExpenseHistory"></tbody></table></div></div></div>
  <div class="modal-footer"><button class="btn btn-outline-secondary" data-bs-dismiss="modal" type="button">Close</button><button class="btn sc-green" type="submit">Save</button></div></form></div></div>
 <div class="modal fade sc-pop" id="scExpenseMasterModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><form class="modal-content" id="scExpenseMasterForm"><div class="modal-header"><h5 class="modal-title"><img src="assets/img/shift/expense.webp" alt=""> Add / Edit Expense Names</h5><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
  <div class="modal-body"><label class="form-label fw-semibold" for="scExpenseMasterName">Expense Name *</label><input id="scExpenseMasterName" class="form-control" maxlength="120" required placeholder="e.g., Water Can"><input type="hidden" id="scExpenseMasterId"><div class="d-flex align-items-center gap-2 mt-2"><button class="btn btn-success" type="submit" id="scExpenseMasterSave">Save Name</button><button class="btn btn-outline-secondary" type="button" id="scExpenseMasterCancel" hidden>Cancel Edit</button></div>
@@ -490,18 +548,27 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
  <div class="modal-body"><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>Select</th><th>Fuel</th><th>Current Rate</th><th>New Rate *</th></tr></thead><tbody id="scRateRows"></tbody></table></div>
  <h6 class="fw-bold mt-3">Active Gun Meter Readings (for selected fuels)</h6><div class="table-responsive"><table class="table table-sm sc-table"><thead><tr><th>Gun</th><th>Fuel</th><th>Latest Minimum</th><th>Current Meter Reading *</th></tr></thead><tbody id="scRateMeterRows"></tbody></table></div></div>
  <div class="modal-footer"><a href="fuel-rate.php" target="_blank" rel="noopener" class="btn btn-outline-secondary">Open Fuel Rate Master</a><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-success">Change Rate</button></div></form></div></div>
-<div class="modal fade sc-pop" id="scEndConfirmModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-header"><h5 class="modal-title">Are You Sure Want To End This Duty?</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><div class="d-flex align-items-center gap-2 mb-3"><img class="sc-mini-avatar sc-cashier-photo" src="assets/img/shift/cashier.webp" alt=""><strong class="sc-cashier-name"></strong><span class="sc-duty-date small ms-auto"></span></div><div class="sc-final-summary"><span>Expected</span><strong id="scConfirmExpected">₹0.00</strong><span>Declared</span><strong id="scConfirmDeclared">₹0.00</strong><span>Difference</span><strong id="scConfirmDifference">₹0.00</strong></div><div class="form-check mt-3" id="scConfirmVarianceWrap" hidden><input class="form-check-input" type="checkbox" id="scConfirmVariance"><label for="scConfirmVariance" class="form-check-label text-danger">I confirm this shortage / excess after reviewing the shift.</label></div></div><div class="modal-footer justify-content-center"><button type="button" class="btn btn-danger" data-bs-dismiss="modal">Cancel</button><button type="button" class="btn btn-info" id="scConfirmPrint">Print</button><button type="button" class="btn sc-green" id="scConfirmYes">Yes - End Duty</button></div></div></div></div>
+<div class="modal fade sc-pop" id="scAdjustmentDatesModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content"><div class="modal-header"><h5 class="modal-title">Correct Adjustment Dates</h5><button class="btn-close" data-bs-dismiss="modal" type="button" aria-label="Close"></button></div><div class="modal-body"><div class="alert alert-warning">Some saved adjustments have a Working Date outside this duty. Review each date before correcting it. A payment entered after shift end is allowed; do not change a valid receipt date just to close a shift. Amounts and denominations will not change.</div><div id="scAdjustmentDateRows"></div></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button></div></div></div></div>
+<div class="modal fade sc-pop" id="scEndConfirmModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-header"><h5 class="modal-title">Are You Sure Want To End This Duty?</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><div class="d-flex align-items-center gap-2 mb-3"><img class="sc-mini-avatar sc-cashier-photo" src="assets/img/shift/cashier.webp" alt=""><strong class="sc-cashier-name"></strong><span class="sc-duty-date small ms-auto"></span></div><div class="small text-muted mb-2">Working Date: <strong id="scConfirmWorkingDate"></strong></div><div class="sc-final-summary"><span>Expected</span><strong id="scConfirmExpected">₹0.00</strong><span>Declared</span><strong id="scConfirmDeclared">₹0.00</strong><span>Difference</span><strong id="scConfirmDifference">₹0.00</strong></div><div class="form-check mt-3" id="scConfirmVarianceWrap" hidden><input class="form-check-input" type="checkbox" id="scConfirmVariance"><label for="scConfirmVariance" class="form-check-label text-danger">I confirm this shortage / excess after reviewing the shift.</label></div></div><div class="modal-footer justify-content-center"><button type="button" class="btn btn-danger" data-bs-dismiss="modal">Cancel</button><button type="button" class="btn btn-info" id="scConfirmPrint">Print</button><button type="button" class="btn sc-green" id="scConfirmYes">Yes - End Duty</button></div></div></div></div>
 <script>
 (function(){'use strict';
  const $=id=>document.getElementById(id),money=v=>'₹ '+(Number(v)||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
  const pic=name=>'assets/img/shift/'+name+'.webp',ic=()=>window.lucide?.createIcons();
- const state={headerField:null,headerPending:null,headerEditable:false,data:null,allowed:[],adjustKind:'',busy:false,adjustToken:'',lubeToken:'',creditToken:'',master:null,rateData:null,denomTarget:null,cashRows:[],expenseTokens:{},tenderDetails:{},selectedMethod:null};
+ const state={testingAllocations:{},headerField:null,headerPending:null,headerEditable:false,data:null,allowed:[],adjustKind:'',busy:false,adjustToken:'',lubeToken:'',creditToken:'',master:null,rateData:null,denomTarget:null,cashRows:[],expenseTokens:{},tenderDetails:{},selectedMethod:null};
  const ref=new URLSearchParams(location.search).get('shift_ref')||'';
- const notice=(txt,type='danger')=>{const n=$('scAlert');n.textContent=txt;n.hidden=!txt;n.className='alert alert-'+type;if(txt&&window.showToast)window.showToast(txt,{type,duration:4});};
+ let closingErrorToast=null,closingErrorText='';
+ const notice=(txt,type='danger')=>{const n=$('scAlert');n.textContent=txt;n.hidden=!txt;n.className='alert alert-'+type;
+   const live=closingErrorToast?.element?.isConnected&&!closingErrorToast.element.classList.contains('is-closing');
+   if(txt&&type==='danger'&&live&&closingErrorText===txt)return;
+   if(live)closingErrorToast.close();closingErrorToast=null;closingErrorText='';
+   if(!txt||!window.showToast)return;
+   const toast=window.showToast(txt,{type,duration:type==='danger'?0:4,title:type==='danger'?'Shift Closing Error':undefined});
+   if(type==='danger'){closingErrorToast=toast;closingErrorText=txt;}
+ };
  const mk=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=String(txt);return n;};
  const uuid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
  const modal=id=>bootstrap.Modal.getOrCreateInstance($(id));
- const api=(op,data={})=>App.api('api/cashier-shift-closing.php',{method:'POST',body:{operation:op,shift_ref:ref,...data}});
+ const api=(op,data={})=>{const date=AppRuntime.workingDate();if(!state.data||state.data.working_date!==date)return Promise.reject(new Error('Working Date changed. Open the duty again from Cashiers On Duty.'));return App.api('api/cashier-shift-closing.php',{method:'POST',body:{operation:op,shift_ref:ref,...data,working_date:date}});};
  const sum=(o={})=>Object.values(o).reduce((a,v)=>a+Number(v||0),0);
  const edit=()=>state.allowed.includes(3) && state.data?.shift?.status===1;
  const finalPerm=()=>state.allowed.includes(12)&&state.data?.shift?.status===1;
@@ -574,13 +641,13 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
    if(!state.data)return;const method=methodFor(code);if(!method){notice('Payment method is not configured.');return;}
    const form=document.querySelector('.sc-method-form[data-payment-code="'+code+'"]');if(!form)return;
    state.selectedMethod=method;
-   const cols=methodColumns(code);tableHead(form.querySelector('.sc-method-thead'),cols);tableHead(form.querySelector('.sc-method-history-head'),cols.slice(0,cols[cols.length-1]===''?-1:undefined));
+   const cols=methodColumns(code);tableHead(form.querySelector('.sc-method-thead'),cols);tableHead(form.querySelector('.sc-method-history-head'),[...cols.filter(c=>c!==''),'Actions']);
    const body=form.querySelector('.sc-method-body');body.replaceChildren();
    const saved=Array.isArray(state.tenderDetails[String(method.id)])?state.tenderDetails[String(method.id)]:[];
    const providers=availableRows(code);
    if(code==='UPI'||code==='CARD'){
-     providers.forEach(provider=>{const entry=saved.find(e=>Number(e.provider_id)===Number(provider.id))||{};addMethodEntry(code,entry,provider);});
-     if(!providers.length){const tr=mk('tr'),td=mk('td','text-muted',code==='UPI'?'Configure wallets in Wallet Master.':'Configure EDC machines in Bunk Master.');td.colSpan=cols.length;tr.append(td);body.append(tr);}
+     providers.forEach(provider=>{const entry=saved.find(e=>Number(e.provider_id)===Number(provider.id))||{};addMethodEntry(code,entry,provider);});saved.filter(e=>!providers.some(p=>Number(p.id)===Number(e.provider_id))).forEach(entry=>addMethodEntry(code,entry,{id:entry.provider_id,name:'Inactive provider #'+entry.provider_id}));
+     if(!providers.length&&!saved.length){const tr=mk('tr'),td=mk('td','text-muted',code==='UPI'?'Configure wallets in Wallet Master.':'Configure EDC machines in Bunk Master.');td.colSpan=cols.length;tr.append(td);body.append(tr);}
    }else if(saved.length){saved.forEach(entry=>addMethodEntry(code,entry));}
    else addMethodEntry(code);
    form.querySelector('.sc-method-add').hidden=!edit()||['UPI','CARD'].includes(code);
@@ -612,7 +679,7 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
      const vals=code==='UPI'||code==='CARD'?[i+1,provider?.name||get('provider_name'),money(entry.amount),get('slips'),get('notes')]:
        code==='CHEQUE'?[i+1,get('party'),get('bank'),get('reference'),money(entry.amount),get('date'),get('notes')]:
        [i+1,get('bank'),get('reference'),money(entry.amount),get('notes')];
-     vals.forEach(v=>tr.append(mk('td','',v)));body.append(tr);
+     vals.forEach(v=>tr.append(mk('td','',v)));const amountCell=tr.children[code==='UPI'||code==='CARD'?2:code==='CHEQUE'?4:3];attachCorrection(tr,amountCell,entry.amount,(del,amount)=>correctTender(method,i,entry,del,amount),2);body.append(tr);
    }
    // Empty history has just the table headers; no unnecessary filler row.
  }
@@ -624,14 +691,60 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
      modal('sc'+code.charAt(0)+code.slice(1).toLowerCase()+'Modal').hide();renderMethodHistory(code);tenderSummary();
    }else{if(prev===undefined)delete state.tenderDetails[String(method.id)];else state.tenderDetails[String(method.id)]=prev;input.value=previousAmount;recalc();}
  }
- function openCreditSales(){if(!state.data)return;const tbody=$('scCreditIssuedRows');tbody.replaceChildren();
-   const issues=state.data.finances.credit_issues||[];
-   issues.forEach((r,i)=>{const tr=mk('tr');[i+1,r.issue_no||'—',r.gun_code||'—',Number(r.quantity||0).toFixed(3),money(r.amount||0),r.issued_at||'—'].forEach(x=>tr.append(mk('td','',x)));tbody.append(tr);});
-   $('scCreditEmpty').hidden=issues.length>0;
-   $('scCreditIssuedTable').hidden=issues.length===0;
-   $('scAddCreditSlip').hidden=!edit();
-   $('scCreditIssuedModalTotal').textContent=money(state.data.finances.credit_issued||0);refreshModalContext();modal('scCreditSalesModal').show();
+ // Bulk credit slip editor: reuse the existing posting API and its permission/ledger rules.
+ const csFields=['issue','customer','product','qty','amount','vehicle','cash','driver'];
+ function csMessage(message,type='danger'){const n=$('scCsAlert');n.hidden=!message;n.className='alert alert-'+type+' sc-cs-error';n.textContent=message||'';}
+ function csRows(){return [...$('scCsRows').querySelectorAll('tr')];}
+ function csField(tr,key){return tr.querySelector('[data-cs-field="'+key+'"]');}
+ function csAssignments(){return state.csOptions?.assignments||[];}
+ function csCustomers(){return (state.csOptions?.beneficiaries||[]).filter(c=>Number(c.status)===1&&(state.csOptions.groups||[]).some(g=>String(g.id)===String(c.indent_group_id)&&Number(g.status)===1));}
+ function csRefreshCustomers(tr){const el=csField(tr,'customer'),prev=el.value,search=$('scCsSearch').value.trim().toLowerCase();const customers=csCustomers().filter(c=>String(c.id)===prev||[c.group_name,c.name,c.vehicle_no].join(' ').toLowerCase().includes(search));option(el,[['Select customer',''],...customers.map(c=>[c.group_name===c.name?c.name:c.group_name+' / '+c.name+(c.vehicle_no?' · '+c.vehicle_no:''),c.id])]);el.value=prev;}
+ // Credit is entered by fuel type; the legacy schema still requires a duty assignment ID.
+ // Use the earliest eligible assignment as a stable internal link, not a measured nozzle sale.
+ function csRate(tr){
+   const fuel=csField(tr,'product').value;
+   if(!fuel)return undefined;
+   const rows=csAssignments().filter(g=>String(g.fuel_type_id)===fuel).sort((a,b)=>String(a.started_at||'').localeCompare(String(b.started_at||''))||Number(a.id)-Number(b.id));
+   if(!rows.length)return {rate:null,rate_warning:'No assigned gun for this product on the Working Date.'};
+   const warning=rows.find(g=>g.rate_warning||!(Number(g.rate)>0));
+   if(warning)return {rate:null,rate_warning:warning.rate_warning||'No verified fuel rate for this date.'};
+   if(new Set(rows.map(g=>Number(g.rate))).size!==1)return {rate:null,rate_warning:'Multiple rates apply to this product. Use a verified time-specific credit slip entry.'};
+   return rows[0];
  }
+ function csUpdateRate(tr){const r=csRate(tr),hint=tr.querySelector('.sc-cs-rate');hint.textContent=r?(r.rate_warning||('₹'+Number(r.rate).toFixed(3)+'/L')):'';hint.classList.toggle('text-danger',!!r?.rate_warning);}
+ function csRecalc(tr,fromAmount=false){const rate=Number(csRate(tr)?.rate||0),qty=csField(tr,'qty'),amt=csField(tr,'amount');if(rate<=0){if(!fromAmount)amt.value='';csTotals();return;}if(fromAmount){const n=Number(amt.value);if(amt.value!==''&&Number.isFinite(n)&&n>0)qty.value=(Math.round(n/rate*1000)/1000).toFixed(3);else qty.value='';}if(qty.value!==''&&Number.isFinite(Number(qty.value))&&Number(qty.value)>0)amt.value=(Math.round(Number(qty.value)*rate*100+1e-7)/100).toFixed(2);else amt.value='';csTotals();}
+ function csTotals(){let total=0,cash=0;for(const tr of csRows()){total+=Number(csField(tr,'amount').value)||0;cash+=Number(csField(tr,'cash').value)||0;}$('scCsTotal').textContent=money(total);$('scCsCashTotal').textContent=money(cash);$('scCsDue').textContent=money(total-cash);}
+ function csFilled(tr){return ['issue','customer','qty','amount','vehicle','cash','driver'].some(k=>{const v=csField(tr,k).value.trim();return v!==''&&(k!=='cash'||Number(v)!==0);});}
+ function csApplyDisabled(){const disabled=new Set([...document.querySelectorAll('.sc-cs-disable-check:checked')].map(el=>el.value));if(disabled.has('qty')&&disabled.has('amount')){const el=document.querySelector('.sc-cs-disable-check[value="amount"]');el.checked=false;disabled.delete('amount');csMessage('Quantity and Amount cannot both be disabled.','warning');}for(const tr of csRows())for(const k of csFields){const el=csField(tr,k);const locked=disabled.has(k);if(el.tagName==='SELECT')el.disabled=locked;else el.readOnly=locked;}}
+ function csNewRow(){const tr=mk('tr');const add=(key,tag='input',type='text',max=0)=>{const td=mk('td'),el=mk(tag,tag==='select'?'form-select form-select-sm':'form-control form-control-sm');el.dataset.csField=key;el.setAttribute('aria-label',key);if(tag==='input'){el.type=type;if(max)el.maxLength=max;if(type==='number'){el.min='0';el.step=key==='qty'?'0.001':'0.01';}}td.append(el);tr.append(td);return el;};
+   add('issue','input','text',50);const customer=add('customer','select');const product=add('product','select');product.parentElement.append(mk('small','sc-cs-rate text-muted'));const qty=add('qty','input','number'),amount=add('amount','input','number'),vehicle=add('vehicle','input','text',30),cash=add('cash','input','number'),driver=add('driver','input','text',150);
+   const allowed=new Set(csAssignments().map(a=>String(a.fuel_type_id)));const fuels=(state.csOptions?.fuels||[]).filter(f=>allowed.has(String(f.id)));option(product,[['Select product',''],...fuels.map(f=>[f.name,f.id])]);if(fuels.length===1)product.value=String(fuels[0].id);csRefreshCustomers(tr);csUpdateRate(tr);
+   customer.addEventListener('change',()=>{const c=csCustomers().find(c=>String(c.id)===customer.value);if(c?.vehicle_no&&!vehicle.value)vehicle.value=c.vehicle_no;});product.addEventListener('change',()=>{csUpdateRate(tr);csRecalc(tr);});qty.addEventListener('input',()=>csRecalc(tr));amount.addEventListener('change',()=>csRecalc(tr,true));cash.addEventListener('input',csTotals);$('scCsRows').append(tr);return tr;
+ }
+ function csResize(count){count=Math.max(1,Math.min(50,Number(count)||10));let rows=csRows();const min=rows.reduce((n,r,i)=>csFilled(r)?i+1:n,0);if(count<min){csMessage('Filled rows are retained. Clear them before reducing the number of lines.','warning');count=min;}while(rows.length>count)rows.pop().remove();while(rows.length<count)rows.push(csNewRow());const select=$('scCsCount');if(![...select.options].some(o=>Number(o.value)===count))select.add(new Option(String(count),String(count)));select.value=String(count);csApplyDisabled();csTotals();}
+ async function csLoadOptions(){const date=AppRuntime.workingDate();const res=await App.api('api/credit-slips.php?view=options&date='+encodeURIComponent(date)+'&shift_ref='+encodeURIComponent(ref));if(!state.data||state.data.working_date!==date||AppRuntime.workingDate()!==date||res.data.business_date!==date)throw Error('Working Date changed. Open the duty again.');if(!(res.data.allowed_actions||[]).map(Number).includes(11))throw Error('Credit Slips Post permission is required.');state.csOptions=res.data;}
+ async function openCreditSales(){if(!state.data)return;renderCreditHistory();refreshModalContext();$('scCreditSalesModal').querySelector('.sc-duty-date').textContent='Working Date: '+state.data.working_date;$('scCsEntry').hidden=true;$('scSaveCreditBatch').hidden=true;csMessage('');modal('scCreditSalesModal').show();if(!edit()||!state.data.header_editable)return;
+   setBusy(true);try{await csLoadOptions();if(!csAssignments().length)throw Error('No available assigned guns for this Working Date.');$('scCsEntry').hidden=false;$('scSaveCreditBatch').hidden=false;if(state.csDate===state.data.working_date&&csRows().length){csRows().forEach(tr=>{csRefreshCustomers(tr);csUpdateRate(tr);});csApplyDisabled();csTotals();}else{$('scCsRows').replaceChildren();$('scCsSearch').value='';$('scCsCount').value='10';document.querySelectorAll('.sc-cs-disable-check').forEach(c=>c.checked=false);csCloseCustomer(false);$('scCsCustomerForm').reset();csResize(10);}state.csDate=state.data.working_date;}catch(e){csMessage(e.message||'Unable to load credit entry options.');}finally{setBusy(false);}}
+ function csCustomerAlert(message,type='danger'){const n=$('scCsCustomerAlert');n.hidden=!message;n.className='alert alert-'+type+' sc-cs-error';n.textContent=message||'';}
+ function csCustomerInputs(){return [...$('scCsCustomerForm').querySelectorAll('.sc-customer-name')];}
+ function csCustomerBackground(){return [...$('scCsCustomerPopup').parentElement.children].filter(n=>n!==$('scCsCustomerPopup'));}
+ function csOpenCustomer(){if(!edit()||!state.data?.header_editable||state.busy)return;csCustomerAlert('');$('scCsCustomerPopup').hidden=false;for(const n of csCustomerBackground())n.inert=true;csCustomerInputs()[0].focus();}
+ function csCloseCustomer(restoreFocus=true){const popup=$('scCsCustomerPopup');if(popup.hidden)return;popup.hidden=true;for(const n of csCustomerBackground())n.inert=false;csCustomerAlert('');if(restoreFocus&&$('scCreditSalesModal').classList.contains('show'))$('scCsAddCustomer').focus();}
+ function csCustomerKey(e){if($('scCsCustomerPopup').hidden)return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();if(!state.busy)csCloseCustomer();return;}if(e.key==='Tab'){const nodes=[...$('scCsCustomerForm').querySelectorAll('button:not(:disabled), input:not(:disabled)')];if(!nodes.length){e.preventDefault();return;}const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}}
+ async function csAddCustomer(e){
+   e.preventDefault();if(!edit()||!state.data?.header_editable||state.busy)return;
+   if(state.data.working_date!==AppRuntime.workingDate()){csCustomerAlert('Working Date changed. Reopen the duty.');return;}
+   const rows=[],seen=new Set();for(const input of csCustomerInputs()){const name=input.value.trim().replace(/\s+/g,' ');if(!name)continue;const key=name.toLowerCase();if(seen.has(key)){csCustomerAlert('Duplicate customer name: '+name);input.focus();return;}seen.add(key);rows.push({name});}
+   if(!rows.length){csCustomerAlert('Enter at least one customer name.');csCustomerInputs()[0].focus();return;}
+   setBusy(true);csCustomerInputs().forEach(n=>n.readOnly=true);csCustomerAlert('');let saved=false;
+   try{const r=await App.api('api/credit-customers.php',{method:'POST',body:{operation:'bulk_add',rows}});saved=true;$('scCsCustomerForm').reset();
+     const created=Number(r.data?.created||0),skipped=r.data?.skipped||[];await csLoadOptions();$('scCsSearch').value='';csRows().forEach(csRefreshCustomers);csCloseCustomer(false);
+     csMessage(created+' credit customer(s) saved.'+(skipped.length?' Already exists: '+skipped.join(', ')+'.':''),created?'success':'warning');
+   }catch(err){if(saved){csCloseCustomer(false);csMessage('Customers were saved, but the list could not be refreshed. Close and reopen Credit Sales before entering more slips.','warning');}else{csCustomerAlert(err.message||'Unable to add customers.');}}
+   finally{csCustomerInputs().forEach(n=>n.readOnly=false);setBusy(false);if($('scCsCustomerPopup').hidden)$('scCsAddCustomer').focus();}
+ }
+ async function csSaveBatch(){if(!edit()||!state.data?.header_editable||state.busy||!state.csOptions)return;const rows=[];try{for(const [i,tr] of csRows().entries()){if(!csFilled(tr))continue;const v=k=>csField(tr,k).value.trim(),r=csRate(tr),n=i+1;if(!v('customer')||!v('product'))throw Error('Row '+n+': select customer and product.');if(!r||!r.id||r.rate_warning||!(Number(r.rate)>0))throw Error('Row '+n+': '+(r?.rate_warning||'Fuel rate is unavailable.'));if(!/^\d+(?:\.\d{1,3})?$/.test(v('qty'))||Number(v('qty'))<=0||Number(v('qty'))>=100000)throw Error('Row '+n+': enter valid quantity (up to 3 decimals).');if(v('cash')&&!/^\d+(?:\.\d{1,2})?$/.test(v('cash')))throw Error('Row '+n+': invalid Cash Given.');const amount=(Math.round(Number(v('qty'))*Number(r.rate)*100+1e-7)/100).toFixed(2);if(Number(amount)<=0||Number(v('cash')||0)>Number(amount))throw Error('Row '+n+': Cash Given cannot exceed a positive sale amount.');if(v('amount')!==''&&Math.abs(Number(v('amount'))-Number(amount))>0.005)throw Error('Row '+n+': quantity and amount differ. Re-enter quantity to refresh the calculated amount.');rows.push({issue_no:v('issue'),beneficiary_id:v('customer'),fuel_type_id:v('product'),assignment_id:String(r.id),quantity:v('qty'),expected_amount:amount,vehicle_no:v('vehicle'),cash_given:v('cash')||'0',driver_name:v('driver')});}if(!rows.length)throw Error('Enter at least one credit slip.');}catch(e){csMessage(e.message);return;}
+   if(state.data.working_date!==AppRuntime.workingDate()){csMessage('Working Date changed. Reopen the duty.');return;}setBusy(true);let posted=false;try{const r=await App.api('api/credit-slips.php',{method:'POST',body:{operation:'bulk_post',shift_ref:ref,date:state.data.working_date,rows}});posted=true;$('scCsRows').replaceChildren();await load(true);if(state.data){await csLoadOptions();csResize(Number($('scCsCount').value));renderCreditHistory();csMessage(r.message||'Credit sales saved.','success');}else csMessage('Credit sales were saved. Reload the duty to view them.','warning');}catch(e){csMessage(posted?'Credit sales were saved; reload the duty before adding more.':(e.message||'Could not save credit slips. Check saved history before retrying.'));}finally{setBusy(false);}}
  function openBankChooser(){
    if(!state.data)return;
    const bankCodes=new Set(['BANK','CHEQUE','NEFT','RTGS','IMPS']);
@@ -679,8 +792,23 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
    row('Cashier Expenses','expense',state.data.finances.adjustment_sums?.cashier_expense||0,openExpense);
    row('Advance Returned','cash',state.data.finances.adjustment_sums?.advance_returned||0,openAdvance);
  }
- function meterMilli(v){const n=Number(v);return String(v??'').trim()!==''&&Number.isFinite(n)&&n>=0&&Number.isSafeInteger(Math.round(n*1000))?Math.round(n*1000):NaN;}
+ function meterMilli(v){const raw=String(v??'').trim();if(!/^(?:0|[1-9][0-9]{0,13})(?:\.[0-9]{1,3})?$/.test(raw))return NaN;const n=Math.round(Number(raw)*1000);return Number.isSafeInteger(n)?n:NaN;}
+ function testSegments(g,closing){const end=meterMilli(closing);let from=meterMilli(g.opening),rate=g.starting_rate;const parts=[];if(!Number.isFinite(end)||!Number.isFinite(from)||end<from)return null;
+   for(const e of [...(g.changes||[]),{meter:closing,rate:null}]){const to=meterMilli(e.meter);if(!Number.isFinite(to)||to<from||to>end)return null;if(to>from)parts.push({key:from+':'+to,from,to,rate});from=to;rate=e.rate;}return parts;}
+ function calculateTest(g,closing,test,allocation){const parts=testSegments(g,closing),total=meterMilli(test);if(!parts||!Number.isFinite(total))return {error:'Invalid rate boundary or testing litres'};let amount=0,used=0;const saved={};if(total>0&&parts.length>1&&Object.keys(allocation||{}).length!==parts.length)return {error:'Allocate testing litres for each rate period in Change Readings'};
+   for(const part of parts){if(part.rate===null||!Number.isFinite(Number(part.rate))||Number(part.rate)<=0)return {error:'Missing historical fuel rate'};const n=total===0?0:parts.length===1?total:meterMilli(allocation?.[part.key]);if(!Number.isFinite(n))return {error:'Allocate testing litres for each rate period in Change Readings'};if(n>part.to-part.from)return {error:'Testing exceeds rate-period meter movement'};used+=n;saved[part.key]=(n/1000).toFixed(3);amount+=(part.to-part.from-n)/1000*Number(part.rate);}
+   if(used!==total)return {error:'Rate-period testing must equal total testing litres'};return {amount:Math.round(amount*100)/100,allocation:saved};}
+ function renderTestingPeriods(){const box=$('scTestingPeriods');const existing={};box.querySelectorAll('input[data-test-key]').forEach(n=>{(existing[n.dataset.assignment]??={})[n.dataset.testKey]=n.value;});box.replaceChildren();
+   for(const tr of $('scReadingEditRows').querySelectorAll('tr[data-assignment]')){const g=state.data.guns.find(x=>String(x.assignment_id)===tr.dataset.assignment),closing=tr.querySelector('.sc-reading-closing').value,test=tr.querySelector('.sc-reading-testing').value;const parts=testSegments(g,closing);if(!parts||parts.length<2||!(Number(test)>0))continue;
+     const wrap=mk('div','border rounded p-2 mb-2');wrap.append(mk('div','fw-semibold mb-1',g.name+' – Testing by rate period (total '+test+' L)'),mk('div','small text-muted mb-2','Enter actual testing for each period; enter 0 if none.'));
+     for(const part of parts){const row=mk('div','d-flex align-items-center justify-content-between gap-2 mb-1');const input=mk('input','form-control form-control-sm');input.type='number';input.min='0';input.max=((part.to-part.from)/1000).toFixed(3);input.step='.001';input.required=true;input.style.maxWidth='140px';input.dataset.assignment=String(g.assignment_id);input.dataset.testKey=part.key;input.value=existing[g.assignment_id]?.[part.key]??state.testingAllocations[g.assignment_id]?.[part.key]??'';const label=mk('label','small', (part.from/1000).toFixed(3)+' – '+(part.to/1000).toFixed(3)+' · '+(part.rate===null?'Rate missing':money(part.rate)+'/L'));input.id='scTestPeriod'+g.assignment_id+'_'+part.from+'_'+part.to;label.htmlFor=input.id;row.append(label,input);wrap.append(row);}box.append(wrap);
+   }
+ }
  function account(){if(!state.data)return {lines:[],fuel:0,errors:[],expected:0,declared:0,diff:0,products:[]};
+   if(state.data.closed && Array.isArray(state.data.fuel?.rows)){
+     const lines=state.data.fuel.rows,groups={};for(const line of lines){const key=line.fuel;if(!groups[key])groups[key]={fuel:key,litres:0,amount:0};groups[key].litres+=Number(line.litres||0);groups[key].amount+=Number(line.amount||0);}
+     const c=state.data.closed;return {lines,fuel:Number(state.data.fuel.total),errors:state.data.fuel.errors||[],expected:Number(c.expected_amount),declared:Number(c.declared_amount),diff:Number(c.difference_amount),products:Object.values(groups)};
+   }
    let fuel=0,lines=[],errors=[],byProduct={};
    for(const g of state.data.guns){const input=$('scClosing'+g.assignment_id),testing=$('scTest'+g.assignment_id);
      const entered=input?.value?.trim()??'';
@@ -692,14 +820,7 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
      else if(!Number.isFinite(om))err=g.name+': missing opening meter reading';
      else if(!Number.isFinite(cm)||cm<om)err=g.name+': closing below opening or invalid';
      else if(!Number.isFinite(tm)||tm>cm-om)err=g.name+': testing exceeds meter movement';
-     else {for(const e of g.changes){if(meterMilli(e.meter)<om){err=g.name+': rate-change reading below opening; review gun history';break;}
-        if(meterMilli(e.meter)>cm){err=g.name+': closing below recorded rate-change meter '+Number(e.meter).toFixed(3);break;}
-        if(e.meter<prev-0.0001){err=g.name+': invalid rate boundary';break;}
-        if(e.meter>prev+0.0001){if(rate===null){err=g.name+': missing historical fuel rate';break;}amount+=(e.meter-prev)*rate;}
-        prev=e.meter;rate=e.rate;}
-       if(!err&&closing>prev+0.0001){if(rate===null)err=g.name+': missing historical fuel rate';else amount+=(closing-prev)*rate;}
-       if(!err&&test>0){if(rate===null)err=g.name+': missing rate for testing';else if(g.changes.length)err=g.name+': review test volume across rate changes';else amount-=test*rate;}
-     }
+     else {const calc=calculateTest(g,entered,testing?.value||'0',state.testingAllocations[g.assignment_id]);if(calc.error)err=g.name+': '+calc.error;else amount=calc.amount;}
      if(err)errors.push(err);amount=err?0:Math.max(0,Math.round(amount*100)/100);
      const qty=Number.isFinite(cm-om-tm)?Math.max(0,(cm-om-tm)/1000):0;lines.push({assignment_id:g.assignment_id,name:g.name,fuel:g.fuel,opening,closing,testing:test,litres:qty,amount,warning:err});fuel+=amount;
      if(!byProduct[g.fuel])byProduct[g.fuel]={fuel:g.fuel,litres:0,amount:0};byProduct[g.fuel].litres+=qty;byProduct[g.fuel].amount+=amount;
@@ -709,7 +830,13 @@ html[data-appearance="dark"] .shift-close-page .sc-tile{background:var(--ui-surf
    const declared=Array.from(document.querySelectorAll('[data-tender-id]')).reduce((total,x)=>total+Number(x.value||0),0);
    return {lines,fuel,errors,expected,declared,diff:declared-expected,products:Object.values(byProduct)};
  }
- function recalc(){if(!state.data)return;const a=account();
+ function syncCashReceived(){
+   if(!state.data||Number(state.data.shift.status)!==1)return;
+   const inputs=(state.data.methods||[]).filter(m=>String(m.code).toUpperCase()==='CASH').map(m=>tenderInput(m.id)).filter(Boolean);
+   const received=Math.round(Number(state.data.finances.cash_handovers||0)*100);
+   inputs.forEach((input,index)=>{input.value=(index===0?received/100:0).toFixed(2);});
+ }
+ function recalc(){if(!state.data)return;syncCashReceived();const a=account();
    if(state.data.shift.status!==1 && state.data.closed){a.expected=Number(state.data.closed.expected_amount);a.declared=Number(state.data.closed.declared_amount);a.diff=Number(state.data.closed.difference_amount);}
 for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assignment_id);if(!g)continue;
    $('scLitres'+g.assignment_id).textContent=x.litres.toFixed(3);
@@ -717,8 +844,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    $('scPrice'+g.assignment_id).textContent=x.warning?'—':(x.litres>0?(x.amount/x.litres).toFixed(2):g.starting_rate===null?'—':Number(g.starting_rate).toFixed(2));
    $('scAmount'+g.assignment_id).textContent=x.warning?'—':money(x.amount);
  }
-   $('scOtherAdjustments').textContent='−'+money(Number(state.data.finances.credit_issued||0)+Number(state.data.finances.adjustment_sums.cashier_expense||0)+Number(state.data.finances.adjustment_sums.advance_returned||0));
-   $('scFuelTotal').textContent=money(a.fuel);$('scExpected').textContent=money(a.expected);$('scDeclared').textContent=money(a.declared);$('scGrand').textContent=money(a.declared);
+   $('scFuelTotal').textContent=money(a.fuel);$('scExpected').textContent=money(a.expected);$('scDeclared').textContent=money(a.declared);$('scGrand').textContent=money(a.expected);
    $('scDifference').textContent=money(Math.abs(a.diff));$('scDifferenceLabel').textContent=Math.abs(a.diff)<0.009?'Cashier Shortage Amt:':a.diff<0?'Cashier Shortage Amt:':'Cashier Excess Amt:';
    $('scDifference').style.color=Math.abs(a.diff)<0.009?'#15803d':'#dc2626';
    $('scMeterNote').textContent=a.errors.join(' · ');$('scFinalWarning').textContent=a.expected<0?'Accountable amount is negative – check linked transactions and readings.':a.errors.length?'Resolve the meter warnings before ending duty.':'';
@@ -726,9 +852,9 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    if(!a.products.length){const tr=mk('tr'),td=mk('td','text-muted','No readings');td.colSpan=4;tr.append(td);p.append(tr);}
    tenderSummary();
  }
- function payload(){let readings={},tenders={};for(const g of state.data.guns)readings[g.assignment_id]={closing:($('scClosing'+g.assignment_id)?.value||'').trim(),testing:($('scTest'+g.assignment_id)?.value||'0').trim()};
+ function payload(){syncCashReceived();let readings={},tenders={};for(const g of state.data.guns)readings[g.assignment_id]={closing:($('scClosing'+g.assignment_id)?.value||'').trim(),testing:($('scTest'+g.assignment_id)?.value||'0').trim(),testing_allocations:state.testingAllocations[g.assignment_id]||{}};
    document.querySelectorAll('[data-tender-id]').forEach(x=>tenders[x.dataset.tenderId]=x.value||'0');
-   return {readings,tenders,tender_details:paymentDetailsMap(state.tenderDetails),notes:$('scNotes').value};}
+   return {closing_date:$('scActualClosingDate').value,closing_time:$('scActualClosingTime').value,readings,tenders,tender_details:paymentDetailsMap(state.tenderDetails),notes:$('scNotes').value};}
  function formatDutyDate(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(s||'')))return s||'—';
    const [y,m,d]=s.split('-').map(Number),dt=new Date(y,m-1,d,12),day=dt.toLocaleDateString('en-GB',{weekday:'long'}),month=dt.toLocaleDateString('en-GB',{month:'short'});
    const suffix=(d%100>=11&&d%100<=13)?'th':d%10===1?'st':d%10===2?'nd':d%10===3?'rd':'th';return day+', '+d+suffix+', '+month+' '+y;
@@ -738,6 +864,11 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    option($('scHeaderEmployee'),(opts.cashiers||[]).map(x=>[x.name,x.id]));
    option($('scHeaderShift'),(opts.shifts||[]).map(x=>[x.shift_name,x.id]));
  }
+ function headerPeriod(){const d=$('scHeaderDate').value,w=(state.data?.edit_options?.shifts||[]).find(x=>Number(x.id)===Number($('scHeaderShift').value));if(!w||!/^\d{4}-\d{2}-\d{2}$/.test(d)||!w.start_time||!w.end_time)return null;const sec=t=>String(t).length===5?t+':00':String(t);const st=sec(w.start_time),et=sec(w.end_time);if(st===et)return null;let ed=d;if(et<st){const dt=new Date(d+'T00:00:00Z');dt.setUTCDate(dt.getUTCDate()+1);ed=dt.toISOString().slice(0,10);}return {start:d+' '+st,end:ed+' '+et,date:d};}
+ function legacyReceiptReview(){const period=headerPeriod(),s=state.data?.shift;if(!period||!s||!state.data.retime_editable||state.headerField==='mobile'||Number($('scHeaderEmployee').value)!==Number(s.employee_id))return [];
+   if(period.start===s.started_at&&period.end===s.shift_end_at&&Number($('scHeaderShift').value)===Number(s.work_shift_id))return [];
+   return (state.data.finances.adjustments||[]).filter(r=>r.adjustment_kind==='cash_handover'&&(!r.transaction_date||r.transaction_date<period.date||r.transaction_date>period.end.slice(0,10)));}
+ function renderLegacyReceiptReview(){const rows=legacyReceiptReview(),box=$('scLegacyReceiptReview'),list=$('scLegacyReceiptList');box.hidden=!rows.length;list.replaceChildren();$('scLegacyReceiptConfirm').checked=false;const p=headerPeriod();if(rows.length){list.append(mk('div','mb-1','Corrected period: '+p.start+' to '+p.end));for(const r of rows)list.append(mk('div','mb-1','Receipt #'+r.id+' · '+money(r.amount)+' · saved '+(r.operational_stamp||'unknown')+' · working date '+(r.transaction_date||'unknown')));}}
  function headerOpen(field){
    if(state.busy||!state.data)return;
    if(!edit()){notice('Update permission is required to edit duty details.');return;}
@@ -752,21 +883,22 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    headerOptions();const s=state.data.shift;
    $('scHeaderEmployee').value=String(s.employee_id);
    $('scHeaderShift').value=String(s.work_shift_id);
-   $('scHeaderDate').value=s.date;
+   $('scHeaderDate').value=field==='mobile'?s.date:(AppRuntime.workingDate()||s.date);
    const now=new Date();$('scHeaderDate').max=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
    $('scHeaderMobile').value=s.mobile||'';$('scHeaderReason').value='';
    if(field!=='mobile'){
      const locked=!state.data.identity_editable;
      $('scHeaderEmployee').disabled=locked;
-     $('scHeaderDate').disabled=locked;
-     $('scHeaderRule').hidden=!locked;
+     $('scHeaderDate').disabled=!state.data.retime_editable;$('scHeaderShift').disabled=!state.data.retime_editable;
+     $('scHeaderRule').hidden=false;
    $('scHeaderRule').textContent=locked
-       ?'Meter events or posted entries exist. Employee and duty date are locked to protect historical records; you can still change the work shift.'
-       :'Changing the employee/date requires Present attendance and an open business day. A saved unposted draft will be reset after a change.';
+       ?(state.data.retime_editable?'Cashier is locked, but you may correct the working date and shift. Review any old receipt timestamps together with the corrected duty.':(state.data.retime_reason||'Posted entries must be reconciled before retiming.'))
+       :'Date/shift corrections use the configured shift timings. Change the cashier separately; Present attendance and an open business day are required.';
      if(field==='shift')$('scHeaderShift').focus();
    }
-   modal('scHeaderEditModal').show();
+   renderLegacyReceiptReview();modal('scHeaderEditModal').show();
  }
+ ['scHeaderDate','scHeaderShift','scHeaderEmployee'].forEach(id=>$(id).addEventListener('change',renderLegacyReceiptReview));
  function headerReview(ev){
    ev.preventDefault();if(!state.data||state.busy)return;
    const s=state.data.shift,opts=state.data.edit_options||{};
@@ -786,14 +918,19 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
      data={employee_id:employeeId,work_shift_id:shiftId,business_date:date,reason};
      before=[s.name,formatDutyDate(s.date),s.shift_name].join(' | ');
      after=[employee.name,formatDutyDate(date),work.shift_name].join(' | ');
+     if(state.data.retime_editable && employeeId===Number(s.employee_id)){
+       const start=date+' '+(String(work.start_time).length===5?work.start_time+':00':work.start_time);
+       if(date!==s.date||shiftId!==Number(s.work_shift_id)||start!==s.started_at||!s.shift_end_at){data.reset_shift_timing=true;before+=' | '+s.started_at;after+=' | '+start+' (shift master)';}
+     }
    }
+   if(data.reset_shift_timing){const rows=legacyReceiptReview();if(rows.length){if(!$('scLegacyReceiptConfirm').checked){notice('Review the listed cash handovers and confirm their actual working date before saving.');return;}data.confirm_handover_redate=true;data.confirmed_handover_dates=rows.map(r=>({id:r.id,recorded_at:r.operational_stamp,transaction_date:r.transaction_date,amount:Number(r.amount).toFixed(2)}));after+=' | '+rows.length+' confirmed cash handover date correction(s)';}}
    if(before===after){notice('No changes selected.');return;}
    state.headerPending={kind,data,before,after};
    $('scHeaderConfirmTitle').textContent=kind==='mobile'?'Confirm Mobile Change':'Confirm Duty Details';
    const isIdentityChange=kind!=='mobile' && (data.employee_id!==Number(s.employee_id)||data.business_date!==s.date);
    const hasDraft=Object.keys(state.data.saved?.readings||{}).length>0 || Object.keys(state.data.saved?.tenders||{}).length>0 || Boolean(state.data.saved?.notes);
    $('scHeaderConfirmMessage').textContent=kind==='mobile'?'Change the cashier mobile number?':
-     'Save the selected employee, duty date and work shift?' + (isIdentityChange&&hasDraft?' The saved, unposted closing draft will be reset.':'');
+     'Save the selected duty details?' + (data.reset_shift_timing?' Existing cash amounts and draft readings will be preserved. Any explicitly confirmed legacy receipt timestamps will be corrected and audited; verify and finalize again.':(isIdentityChange&&hasDraft?' The saved, unposted closing draft will be reset.':''));
    $('scHeaderConfirmBefore').textContent=before;
    $('scHeaderConfirmAfter').textContent=after;
    $('scHeaderEditModal').addEventListener('hidden.bs.modal',()=>modal('scHeaderConfirmModal').show(),{once:true});
@@ -805,11 +942,11 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    try{
      const result=await api(pending.kind==='mobile'?'update_mobile':'update_duty_details',pending.data);
      modal('scHeaderConfirmModal').hide();state.headerPending=null;
-     notice(result.message,'success');await load();
+     notice(result.message,'success');if(result.data?.new_working_date){if(!AppRuntime.setWorkingDate(result.data.new_working_date)){notice('Duty updated. Select '+result.data.new_working_date+' in the Working Date header.');return;}location.reload();return;}await load();
    }catch(err){notice(err.message||'Duty update failed.');}
    finally{setBusy(false);}
  }
- function fill(){const d=state.data,shift=d.shift,saved=d.saved||{},finance=d.finances;
+ function fill(){const d=state.data,shift=d.shift,saved=d.saved||{},finance=d.finances;state.testingAllocations={};for(const g of d.guns)state.testingAllocations[g.assignment_id]=saved.readings?.[g.assignment_id]?.testing_allocations||{};
    $('scCashier').textContent=shift.name;$('scAvatar').src=shift.avatar||pic('cashier');$('scAvatar').addEventListener('error',()=>{$('scAvatar').src=pic('cashier');},{once:true});
    state.headerEditable=Boolean(d.header_editable)&&edit();
    document.querySelectorAll('[data-duty-edit]').forEach(btn=>{
@@ -817,6 +954,8 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    });
    $('scCashierMobile').textContent=shift.mobile||'';
    $('scCashierMobile').hidden=!shift.mobile;
+   // Internal values only: the normal closing screen has no independent date/time fields.
+   const actualEnd=shift.ended_at||shift.shift_end_at||'';$('scActualClosingDate').value=actualEnd.slice(0,10);$('scActualClosingTime').value=actualEnd.slice(11,19);
    $('scDutyDay').textContent=formatDutyDate(shift.date);
    $('scShiftName').textContent=shift.shift_name||'—';
    $('scShiftMeta').textContent=[shift.code,shift.mobile,'Date: '+shift.date,'Shift: '+shift.shift_name,'Started: '+shift.started_at].filter(Boolean).join(' · ');
@@ -835,43 +974,66 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
      $('scGunRows').append(tr);
    });
    const makeTotal=(id,v)=>$(id).textContent=money(v);
-   makeTotal('scCreditIssued',finance.credit_issued);makeTotal('scLubeTotal',finance.lube_sales);makeTotal('scCollections',finance.credit_collections);
-   makeTotal('scOfficeTotal',finance.adjustment_sums.office_given);makeTotal('scExpenses',finance.adjustment_sums.cashier_expense);makeTotal('scAdvance',finance.adjustment_sums.advance_returned);makeTotal('scCashHandover',finance.cash_handovers||0);
+   makeTotal('scLubeTotal',finance.lube_sales);makeTotal('scCollections',finance.credit_collections);
+   makeTotal('scOfficeTotal',finance.adjustment_sums.office_given);makeTotal('scCashHandover',finance.cash_handovers||0);
    const list=$('scTenderInputs');list.replaceChildren();state.tenderDetails=paymentDetailsMap(saved.tender_details);d.methods.forEach((m)=>{const div=mk('div','sc-payment');const img=mk('img','sc-pic');img.src=pic(['CASH'].includes(m.code)?'cash':['UPI','CARD'].includes(m.code)?'wallet':'receipt');img.alt='';div.append(img,mk('label','fw-semibold',m.name));
-     const input=mk('input','form-control form-control-sm');input.type='number';input.min='0';input.step='0.01';input.dataset.tenderId=m.id;input.value=saved.tenders?.[m.id]??'0';input.disabled=shift.status!==1||!state.allowed.includes(3);input.addEventListener('input',recalc);div.append(input);list.append(div);});
+     const input=mk('input','form-control form-control-sm');input.type='number';input.min='0';input.step='0.01';input.dataset.tenderId=m.id;input.value=saved.tenders?.[m.id]??'0';input.readOnly=String(m.code).toUpperCase()==='CASH';input.disabled=shift.status!==1||!state.allowed.includes(3);input.addEventListener('input',recalc);div.append(input);list.append(div);});
    $('scNotes').value=saved.notes||'';$('scNotes').disabled=shift.status!==1||!state.allowed.includes(3);
    option($('scAdjustMethod'),d.methods.map(x=>[x.name,x.id]));
-   option($('scHandoverEmployee'),[['Select receiver',''],...(d.handover_recipients||[]).map(x=>[x.name,x.id])]);
-   const sources=$('scSources');sources.replaceChildren();for(const entry of finance.adjustments){const tr=mk('tr');tr.append(mk('td','',entry.adjustment_kind.replace(/_/g,' ')),mk('td','',entry.notes||entry.reference_no||entry.created_at),mk('td','sc-amount',money(entry.amount)));sources.append(tr);}
-   for(const entry of finance.sources){const tr=mk('tr');tr.append(mk('td','',entry.source_kind==='collection'?'Credit Collection':'Lube Sale'),mk('td','',entry.ref||entry.source_id),mk('td','sc-amount',money(entry.amount)));sources.append(tr);}
-   if(!sources.children.length){const tr=mk('tr'),td=mk('td','text-muted','No additional transactions linked.');td.colSpan=3;tr.append(td);sources.append(tr);}
+   renderSourceHistory();
    $('scClosingNotesOpen').title=shift.status===1?'Edit closing notes':'View closing notes';
    $('scEndDuty').hidden=shift.status!==1;$('scSaveDraft').hidden=shift.status!==1;$('scSaveReadings').hidden=shift.status!==1;$('scChangeReadings').hidden=shift.status!==1;
-   if(d.closed){$('scMeterNote').textContent='Closed: '+d.closed.closed_at+' · Final difference: '+money(d.closed.difference_amount);}
+   if(d.closed){$('scMeterNote').textContent='Full duty totals (not daily sales). Closed: '+(shift.ended_at||d.closed.closed_at)+' · Final difference: '+money(d.closed.difference_amount);}
    renderAdjustmentHistory();refreshModalContext();recalc();ic();setBusy(false);
  }
- async function load(preserveInputs=false){const prior=preserveInputs&&state.data?payload():null;if(!ref){notice('Invalid cashier shift link. Open a cashier from Cashiers On Duty.');return;}setBusy(true);try{const r=await App.api('api/cashier-shift-closing.php?operation=detail&shift_ref='+encodeURIComponent(ref));state.data=r.data;state.allowed=(r.data.allowed_actions||[]).map(Number);notice('');fill();if(prior&&state.data.shift.status===1){for(const g of state.data.guns){const val=prior.readings[g.assignment_id];if(val){$('scClosing'+g.assignment_id).value=val.closing;$('scTest'+g.assignment_id).value=val.testing;}}document.querySelectorAll('[data-tender-id]').forEach(x=>{if(prior.tenders[x.dataset.tenderId]!==undefined)x.value=prior.tenders[x.dataset.tenderId];});$('scNotes').value=prior.notes;state.tenderDetails=paymentDetailsMap(prior.tender_details);recalc();}}catch(e){notice(e.message||'Could not load shift.');}finally{setBusy(false);}}
- async function saveDraft(){if(!edit())return false;setBusy(true);try{const r=await api('save_draft',payload());notice(r.message,'success');return true;}catch(e){notice(e.message);return false;}finally{setBusy(false);}}
- function endDuty(){
-   if(!finalPerm()||state.busy)return;
-   const a=account();if(a.errors.length){notice(a.errors.join(' · '));return;}
-   if(a.expected<0){notice('Calculated accountable amount cannot be negative.');return;}
-   $('scConfirmExpected').textContent=money(a.expected);$('scConfirmDeclared').textContent=money(a.declared);
-   $('scConfirmDifference').textContent=(a.diff<0?'Shortage: ':a.diff>0?'Excess: ':'Balanced: ')+money(Math.abs(a.diff));
-   $('scConfirmVarianceWrap').hidden=Math.abs(a.diff)<0.009;$('scConfirmVariance').checked=false;
-   modal('scEndConfirmModal').show();
+ async function load(preserveInputs=false,correctedMethod=null){const prior=preserveInputs&&state.data?payload():null;document.querySelector('.shift-close-page').classList.add('sc-date-unavailable');if(!ref){notice('Invalid cashier shift link. Open a cashier from Cashiers On Duty.');return;}setBusy(true);try{const requestedDate=AppRuntime.workingDate();const r=await App.api('api/cashier-shift-closing.php?operation=detail&shift_ref='+encodeURIComponent(ref)+'&working_date='+encodeURIComponent(requestedDate),{headers:{'Cache-Control':'no-cache'}});const detail=r.data,shift=detail?.shift;const actualStart=String(shift?.started_at||'').slice(0,10);if(!shift||!actualStart||!shift.date||detail.working_date!==requestedDate||AppRuntime.workingDate()!==requestedDate||requestedDate<shift.date||requestedDate<actualStart){throw new Error('No applicable duty for the selected Working Date. Open Cashiers On Duty again.');}state.data=detail;state.allowed=(r.data.allowed_actions||[]).map(Number);notice('');fill();document.querySelector('.shift-close-page').classList.remove('sc-date-unavailable');if(prior&&state.data.shift.status===1){for(const g of state.data.guns){const val=prior.readings[g.assignment_id];if(val){$('scClosing'+g.assignment_id).value=val.closing;$('scTest'+g.assignment_id).value=val.testing;state.testingAllocations[g.assignment_id]=val.testing_allocations||{};}}document.querySelectorAll('[data-tender-id]').forEach(x=>{if(Number(x.dataset.tenderId)!==correctedMethod&&prior.tenders[x.dataset.tenderId]!==undefined){const m=state.data.methods.find(m=>String(m.id)===x.dataset.tenderId);if(String(m?.code).toUpperCase()!=='CASH')x.value=prior.tenders[x.dataset.tenderId];}});$('scNotes').value=prior.notes;state.tenderDetails=paymentDetailsMap(prior.tender_details);if(correctedMethod!==null){state.tenderDetails[String(correctedMethod)]=detail.saved.tender_details?.[correctedMethod]||[];}recalc();}}catch(e){state.data=null;state.allowed=[];document.querySelector('.shift-close-page').classList.add('sc-date-unavailable');notice(e.message||'Could not load shift.');}finally{setBusy(false);}}
+ function validClosingWorkingDate(){
+   const date=AppRuntime.workingDate(),shift=state.data?.shift;
+   if(!shift||!AppRuntime.validWorkingDate(date)||date>shift.today){notice('Select a valid Working Date in the header.');return false;}
+   if(date!==shift.date){notice('Select this duty’s Working Date ('+shift.date+') in the header before closing. Overnight closing is calculated automatically.');return false;}
+   return true;
  }
- async function confirmEndDuty(){
-   if(!finalPerm()||state.busy)return;const a=account();if(a.errors.length){notice(a.errors.join(' · '));return;}
-   const variance=Math.abs(a.diff)>=0.009;if(variance&&!$('scConfirmVariance').checked){notice('Confirm the shortage/excess before ending duty.');return;}
-   setBusy(true);try{const r=await api('finalize',{...payload(),confirm_difference:variance});modal('scEndConfirmModal').hide();notice(r.message,'success');await load();}
+ async function saveDraft(){if(!edit()||!validClosingWorkingDate())return false;setBusy(true);try{const r=await api('save_draft',payload());notice(r.message,'success');return true;}catch(e){notice(e.message);return false;}finally{setBusy(false);}}
+ let closingPreview=null;
+ function showClosingPreview(a){
+   closingPreview={expected:Number(a.expected),declared:Number(a.declared),diff:Number(a.difference),time:$('scActualClosingTime').value,date:$('scActualClosingDate').value};
+   const x=closingPreview;
+   $('scConfirmWorkingDate').textContent=formatDutyDate(state.data.shift.date);$('scConfirmExpected').textContent=money(x.expected);$('scConfirmDeclared').textContent=money(x.declared);
+   $('scConfirmDifference').textContent=(x.diff<0?'Shortage: ':x.diff>0?'Excess: ':'Balanced: ')+money(Math.abs(x.diff));
+   $('scConfirmVarianceWrap').hidden=Math.abs(x.diff)<0.009;$('scConfirmVariance').checked=false;
+ }
+ function adjustmentDateConflicts(){const date=$('scActualClosingDate').value,shift=state.data?.shift;if(!shift||!date)return [];const start=[shift.date,String(shift.started_at||'').slice(0,10)].sort().pop();return (state.data.finances.adjustments||[]).filter(r=>!r.transaction_date||r.transaction_date<start||r.transaction_date>date);}
+ function showAdjustmentDates(){const body=$('scAdjustmentDateRows');body.replaceChildren();const rows=adjustmentDateConflicts(),date=AppRuntime.workingDate();
+   if(!rows.length){body.append(mk('div','alert alert-success','All adjustment dates are valid. Close this popup and click End Duty again.'));return;}
+   for(const r of rows){const panel=mk('div','border rounded p-3 mb-2');panel.append(mk('div','fw-semibold',r.adjustment_kind.replace(/_/g,' ')+' #'+r.id+' · '+money(r.amount)),mk('div','small text-danger mb-2','Saved transaction date: '+(r.transaction_date||'Unknown')+' · Recorded: '+(r.operational_stamp||'Unknown')));
+     if(!edit()||!state.data.header_editable){panel.append(mk('div','small text-muted','Update permission is required to correct this entry.'));body.append(panel);continue;}
+     const label=mk('label','form-label','Actual transaction date');const input=mk('input','form-control mb-2');input.type='date';input.min=[state.data.shift.date,String(state.data.shift.started_at||'').slice(0,10)].sort().pop();input.max=date;input.value=date;label.append(input);panel.append(label);
+     const reason=mk('input','form-control mb-2');reason.placeholder='Reason for correcting the date';reason.maxLength=255;panel.append(reason);
+     const button=mk('button','btn btn-sm btn-success','Confirm & Save Date');button.type='button';button.addEventListener('click',async()=>{if(state.busy)return;if(!input.value||input.value<input.min||input.value>input.max||reason.value.trim().length<5){notice('Enter the actual date and a correction reason (at least 5 characters).');return;}button.disabled=true;setBusy(true);try{const result=await api('correct_adjustment_date',{kind:r.adjustment_kind,entry_id:r.id,previous_date:r.transaction_date,previous_amount:Number(r.amount).toFixed(2),transaction_date:input.value,reason:reason.value.trim()});await load(true);if(state.data){showAdjustmentDates();notice(result.message,'success');}}catch(e){notice(e.message||'Date correction failed.');}finally{setBusy(false);button.disabled=false;}});panel.append(button);body.append(panel);
+   }
+ }
+ async function endDuty(){
+   if(!finalPerm()||state.busy)return;
+   if(!$('scActualClosingDate').value||!$('scActualClosingTime').value){const s=state.data.shift;notice('Duty #'+s.id+' ('+s.name+'): saved opening '+s.started_at+' does not match the configured '+s.shift_name+' on '+s.date+'. Confirm the correct working date and shift.');if(state.data.retime_editable&&edit())headerOpen('date');else if(state.data.retime_reason)notice(state.data.retime_reason);return;}
+   if(!validClosingWorkingDate())return;
+   if(adjustmentDateConflicts().length){showAdjustmentDates();modal('scAdjustmentDatesModal').show();return;}
+   setBusy(true);try{const r=await api('preview_closing',payload());showClosingPreview(r.data);modal('scEndConfirmModal').show();}
    catch(e){notice(e.message);}finally{setBusy(false);}
  }
+ async function confirmEndDuty(){
+   if(!finalPerm()||state.busy||!validClosingWorkingDate()||!closingPreview)return;
+   setBusy(true);try{
+     const data=payload();const r=await api('preview_closing',data);const a=r.data;
+     if(data.closing_date!==closingPreview.date||data.closing_time!==closingPreview.time||Math.abs(Number(a.expected)-closingPreview.expected)>0.005||Math.abs(Number(a.declared)-closingPreview.declared)>0.005||Math.abs(Number(a.difference)-closingPreview.diff)>0.005){showClosingPreview(a);notice('Closing totals changed. Review and confirm again.');return;}
+     const variance=Math.abs(Number(a.difference))>=0.009;
+     if(variance&&!$('scConfirmVariance').checked){notice('Confirm the shortage/excess before ending duty.');return;}
+     const result=await api('finalize',{...data,confirm_difference:variance});modal('scEndConfirmModal').hide();notice(result.message,'success');closingPreview=null;await load();
+   }catch(e){notice(e.message);}finally{setBusy(false);}
+ }
  function adjust(kind){if(!edit())return;if(kind==='cashier_expense'){openExpense();return;}if(kind==='advance_returned'){openAdvance();return;}if(kind==='cash_handover'){openCash();return;}state.adjustKind=kind;state.adjustToken=uuid();$('scAdjustmentTitle').textContent={office_given:'Office Amount Given to Cashier',cashier_expense:'Cashier Expense',advance_returned:'Advance Returned',cash_handover:'Cash Received by Office'}[kind];$('scAdjustmentForm').reset();
-   $('scHandoverEmployeeWrap').hidden=kind!=='cash_handover';$('scHandoverEmployee').required=kind==='cash_handover';
    if(kind==='cash_handover') {const cash=state.data.methods.find(m=>m.code==='CASH');if(!cash){notice('Cash payment method must be configured.');return;} $('scAdjustMethod').value=cash.id;$('scAdjustMethod').disabled=true;} else $('scAdjustMethod').disabled=false;
    modal('scAdjustmentModal').show();}
- async function submitAdjustment(evt){evt.preventDefault();setBusy(true);try{const r=await api('add_adjustment',{kind:state.adjustKind,amount:$('scAdjustAmount').value,payment_method_id:$('scAdjustMethod').value,reference_no:$('scAdjustRef').value,notes:$('scAdjustNotes').value,received_by:$('scHandoverEmployee').value,request_token:state.adjustToken});
+ async function submitAdjustment(evt){evt.preventDefault();setBusy(true);try{const r=await api('add_adjustment',{kind:state.adjustKind,transaction_date:state.data.working_date,amount:$('scAdjustAmount').value,payment_method_id:$('scAdjustMethod').value,reference_no:$('scAdjustRef').value,notes:$('scAdjustNotes').value,request_token:state.adjustToken});
      modal('scAdjustmentModal').hide();state.adjustToken=uuid();notice(r.message,'success');await load(true);}catch(e){notice(e.message);}finally{setBusy(false);}}
  async function lubeOpen(){if(!edit())return;state.lubeToken=uuid();setBusy(true);try{const r=await App.api('api/lubes-operations.php?view=bootstrap&context=sales');if(!(r.data.allowed_actions||[]).map(Number).includes(2))throw Error('Lube Sales create permission required.');
    const tbody=$('scLubeProducts');tbody.replaceChildren();for(const p of (r.data.products||[])){const tr=mk('tr');tr.dataset.ref=p.ref;tr.append(mk('td','',p.name),mk('td','',Number(p.table_stock).toFixed(3)));
@@ -886,7 +1048,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
      modal('scLubeModal').hide();notice('Lubes sale saved and linked.','success');await load(true);
    }catch(e){notice(e.message||'Could not save lube sale.');}finally{setBusy(false);}}
  async function creditOpen(){if(!edit())return;state.creditToken=uuid();setBusy(true);try{const r=await App.api('api/credit-payments.php?view=options');if(!(r.data.allowed_actions||[]).map(Number).includes(29))throw Error('Receive Payment permission required for credit collections.');
-    state.creditToday=r.data.today||state.data.shift.date;
+    state.creditToday=AppRuntime.workingDate();
     option($('scCreditCustomer'),[['Select customer',''],...(r.data.customers||[]).filter(x=>Number(x.status)===1).map(x=>[x.name,x.id])]);
     option($('scCreditMethod'),[['Select method',''],...(r.data.payment_methods||[]).map(x=>[x.method_name,x.id])]);
     $('scCreditForm').reset();modal('scCreditModal').show();}catch(e){notice(e.message||'Unable to load credit customers.');}finally{setBusy(false);}}
@@ -902,7 +1064,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
  async function submitLink(evt){evt.preventDefault();setBusy(true);try{const r=await api('link_source',{kind:$('scLinkKind').value,source_id:Number($('scLinkId').value)});modal('scLinkModal').hide();notice(r.message,'success');await load(true);}catch(e){notice(e.message);}finally{setBusy(false);}}
  function csv(filename,rows){const encode=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const data=rows.map(row=>row.map(encode).join(',')).join('\r\n');const blob=new Blob(['\ufeff'+data],{type:'text/csv;charset=utf-8;'});let url=URL.createObjectURL(blob),a=mk('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
  function download(kind){if(!state.data)return;const d=state.data,f=d.finances,a=account(),s=d.shift.date;
-   if(kind==='duty'){csv('cashier-duty-'+s+'.csv',[['Cashier',d.shift.name],['Shift',d.shift.shift_name],['Business Date',s],['Gun','Fuel','Opening','Closing','Testing','Litres','Amount'],...a.lines.map(x=>[x.name,x.fuel,x.opening,x.closing,x.testing,x.litres.toFixed(3),x.amount]),['Expected',a.expected],['Declared',a.declared],['Difference',a.diff]]);return;}
+   if(kind==='duty'){csv('cashier-duty-'+s+'.csv',[['Cashier',d.shift.name],['Shift',d.shift.shift_name],['Business Date',s],['Gun','Fuel','Opening','Closing','Testing','Litres','Amount'],...a.lines.map(x=>[x.name,x.fuel,x.opening,x.closing,x.testing,x.litres.toFixed(3),x.amount]),['Fuel Sales',a.fuel],['Lube Sales',Number(f.lube_sales||0)],['Office Amount Given',Number(f.adjustment_sums?.office_given||0)],['Credit Collections',Number(f.credit_collections||0)],['Credit Sales',-Number(f.credit_issued||0)],['Cashier Expenses',-Number(f.adjustment_sums?.cashier_expense||0)],['Advance Returned',-Number(f.adjustment_sums?.advance_returned||0)],['Net Collection Due',a.expected],['Actual Received',a.declared],['Difference',a.diff]]);return;}
    if(kind==='credit')csv('cashier-credit-'+s+'.csv',[['Cashier',d.shift.name],['Credit Fuel Issued',f.credit_issued],['Credit Collections',f.credit_collections],['Credit Slip','Fuel Gun','Quantity','Rate','Amount'],...(f.credit_issues||[]).map(x=>[x.issue_no,x.gun_code,x.quantity,x.rate,x.amount]),['Linked Type','ID','Reference','Amount'],...f.sources.filter(x=>x.source_kind==='collection').map(x=>['Collection',x.source_id,x.ref,x.amount])]);
    if(kind==='lube')csv('cashier-lubes-'+s+'.csv',[['Cashier',d.shift.name],['Linked Lube Sales Total',f.lube_sales],['Sale Reference','Product','Qty','Rate','Mode','Total'],...(f.lube_lines||[]).map(x=>[x.sale_ref,x.product_name,x.sold_qty,x.selling_rate,x.payment_mode,x.line_total])]);
  }
@@ -910,43 +1072,116 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
  function ctxName(){return state.data?.shift?.name||'Cashier';}
  function refreshModalContext(){
    document.querySelectorAll('.sc-cashier-name').forEach(x=>x.textContent=ctxName());
-   document.querySelectorAll('.sc-duty-date').forEach(x=>x.textContent='Duty Date: '+(state.data?.shift?.date||''));
+   document.querySelectorAll('.sc-duty-date').forEach(x=>x.textContent=x.closest('#scCreditSalesModal')?'Working Date: '+(state.data?.working_date||''):'Duty Date: '+(state.data?.shift?.date||''));
    document.querySelectorAll('.sc-cashier-photo').forEach(x=>{x.src=state.data?.shift?.avatar||pic('cashier');x.onerror=()=>{x.onerror=null;x.src=pic('cashier');};});
  }
  function putRows(bodyId,records,columns){const tbody=$(bodyId);if(!tbody)return;tbody.replaceChildren();
    if(!records.length){const tr=mk('tr'),td=mk('td','text-muted text-center','No records yet.');td.colSpan=columns.length;tr.append(td);tbody.append(tr);return;}
    records.forEach((row,i)=>{const tr=mk('tr');columns.forEach(col=>tr.append(mk('td','',col(row,i))));tbody.append(tr);});
  }
+ // Inline corrections avoid nesting dialogs inside the existing Cash Received form.
+ function renderCashHistory(bodyId,records){
+   const tbody=$(bodyId);if(!tbody)return;tbody.replaceChildren();
+   if(!records.length){const tr=mk('tr'),td=mk('td','text-muted text-center','No records yet.');td.colSpan=5;tr.append(td);tbody.append(tr);return;}
+   const allowed=edit()&&Boolean(state.data?.header_editable);
+   records.forEach((receipt,index)=>{
+     const tr=mk('tr'),amountCell=mk('td','sc-amount',money(receipt.amount)),actions=mk('td','sc-no-print');
+     tr.append(mk('td','',index+1),mk('td','',receipt.transaction_date||String(receipt.created_at).slice(0,10)),amountCell,mk('td','',receipt.notes||'—'),actions);tbody.append(tr);
+     if(receipt.denominations){amountCell.append(mk('div','small text-muted',denomText(receipt.denominations)));}
+     else amountCell.append(mk('div','small text-muted','Denominations not recorded'));
+     if(!allowed){actions.textContent='—';return;}
+     const wrap=mk('div','d-flex flex-wrap gap-1 justify-content-center');actions.append(wrap);
+     const button=(label,cls,handler)=>{const b=mk('button','btn btn-sm '+cls,label);b.type='button';b.addEventListener('click',()=>{if(!state.busy)handler();});wrap.append(b);return b;};
+     const normal=()=>{amountCell.textContent=money(receipt.amount);amountCell.append(mk('div','small text-muted',receipt.denominations?denomText(receipt.denominations):'Denominations not recorded'));wrap.replaceChildren();
+       button('Edit','btn-outline-primary',()=>{
+         wrap.replaceChildren();amountCell.replaceChildren();
+         const input=mk('input','form-control form-control-sm');input.type='text';input.inputMode='decimal';input.value=Number(receipt.amount).toFixed(2);input.setAttribute('aria-label','Correct cash receipt amount');input.style.minWidth='110px';amountCell.append(input);
+         const countsBox=mk('div','sc-denom-grid mt-2');amountCell.append(countsBox);const editor=denomEditor(countsBox,receipt.denominations||{},()=>{const d=readDenom(countsBox);if(d&&Object.keys(d.counts).length)input.value=d.total.toFixed(2);});
+         const save=()=>{const d=readDenom(countsBox);if(!d){notice('Enter whole nonnegative denomination counts.');return;}const amount=input.value.trim();if(!/^(?:0|[1-9][0-9]{0,13})(?:\.[0-9]{1,2})?$/.test(amount)||Number(amount)<=0){notice('Enter a positive cash amount with up to two decimal places.');input.focus();return;}if(Object.keys(d.counts).length&&d.total.toFixed(2)!==Number(amount).toFixed(2)){notice('Denominations must equal the receipt amount.');return;}changeCashReceipt(receipt,'edit_cash_receipt',amount,d.counts);};
+         button('Save','btn-success',save);button('Cancel','btn-outline-secondary',normal);
+         input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();if(!state.busy)save();}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();normal();}});input.focus();input.select();
+       });
+       button('Delete','btn-outline-danger',()=>{wrap.replaceChildren();wrap.append(mk('span','small text-danger w-100','Delete '+money(receipt.amount)+'?'));button('Confirm','btn-danger',()=>changeCashReceipt(receipt,'delete_cash_receipt'));button('Cancel','btn-outline-secondary',normal);});
+     };normal();
+   });
+ }
+ async function changeCashReceipt(receipt,operation,amount,counts){
+   if(!edit()||!state.data?.header_editable||state.busy)return;
+   setBusy(true);
+   try{
+     const data={receipt_id:receipt.id,previous_amount:Number(receipt.amount).toFixed(2)};if(amount!==undefined)data.amount=amount;if(counts!==undefined){data.denominations=counts;data.previous_denominations=receipt.denominations??null;}
+     const r=await api(operation,data);
+     await load(true);
+     if(state.data)notice(r.message,'success');
+   }catch(err){notice(err.message||'Could not update cash receipt.');}finally{setBusy(false);}
+ }
+ // All corrections are inline; avoid nested modal focus traps.
+ function attachCorrection(tr,cell,value,submit,precision=2,label='amount'){
+   const action=mk('td','sc-no-print'),wrap=mk('div','d-flex flex-wrap gap-1 justify-content-center');tr.append(action);action.append(wrap);
+   if(!edit()||!state.data?.header_editable){action.textContent='—';return;}
+   const original=cell.textContent;
+   const button=(name,cls,fn)=>{const b=mk('button','btn btn-sm '+cls,name);b.type='button';b.addEventListener('click',()=>{if(!state.busy)fn();});wrap.append(b);};
+   const normal=()=>{cell.textContent=original;wrap.replaceChildren();
+     button('Edit','btn-outline-primary',()=>{wrap.replaceChildren();cell.replaceChildren();const input=mk('input','form-control form-control-sm');input.type='text';input.inputMode='decimal';input.value=Number(value).toFixed(precision);input.setAttribute('aria-label','Correct '+label);input.style.minWidth='100px';cell.append(input);
+       const save=()=>{const v=input.value.trim();const parts=v.split('.');if(!/^\d+(?:\.\d+)?$/.test(v)||parts[0].length>12||(parts[1]||'').length>precision||Number(v)<=0){notice('Enter a positive '+label+' with up to '+precision+' decimal places.');input.focus();return;}submit(false,v);};
+       button('Save','btn-success',save);button('Cancel','btn-outline-secondary',normal);input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();if(!state.busy)save();}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();normal();}});input.focus();input.select();});
+     button('Delete','btn-outline-danger',()=>{wrap.replaceChildren();wrap.append(mk('span','small text-danger w-100','Delete this entry?'));button('Confirm','btn-danger',()=>submit(true));button('Cancel','btn-outline-secondary',normal);});
+   };normal();
+ }
+ function emptyHistory(body,span){if(body.children.length)return;const tr=mk('tr'),td=mk('td','text-muted text-center','No records yet.');td.colSpan=span;tr.append(td);body.append(tr);}
+ async function correctEntry(kind,entry,value,del,amount,precision=2){
+   if(!edit()||!state.data?.header_editable||state.busy)return;setBusy(true);
+   try{const r=await api('correct_entry',{kind,entry_id:entry,previous_amount:Number(value).toFixed(precision),delete:del,amount});await load(true);if(state.data){if(kind==='lube_line')modal('scLubeModal').hide();notice(r.message,'success');}}
+   catch(e){notice(e.message||'Correction failed.');}finally{setBusy(false);}
+ }
+ async function correctTender(method,index,entry,del,amount){
+   if(!edit()||!state.data?.header_editable||state.busy)return;setBusy(true);
+   try{const r=await api('correct_tender',{method_id:method.id,row_index:index,previous:entry,delete:del,amount});
+     // Read the saved correction from the server; do not restore the old tender snapshot.
+     await load(true,Number(method.id));if(state.data){modal('sc'+String(method.code).charAt(0)+String(method.code).slice(1).toLowerCase()+'Modal').hide();notice(r.message,'success');}}
+   catch(e){notice(e.message||'Payment correction failed.');}finally{setBusy(false);}
+ }
+ function renderEditableHistory(id,records,columns,amountIndex,kind){const body=$(id);if(!body)return;body.replaceChildren();records.forEach((r,i)=>{const tr=mk('tr');columns.forEach(fn=>tr.append(mk('td','',fn(r,i))));attachCorrection(tr,tr.children[amountIndex],r.amount,(del,amount)=>correctEntry(kind,r.id,r.amount,del,amount));body.append(tr);});emptyHistory(body,columns.length+1);}
+ function renderCreditHistory(){const body=$('scCreditIssuedRows');if(!body||!state.data)return;body.replaceChildren();for(const [i,r] of (state.data.finances.credit_issues||[]).entries()){const tr=mk('tr');[i+1,r.issue_no||'—',r.customer_name||r.beneficiary_name||'—',r.product||'—',Number(r.quantity||0).toFixed(3),money(r.amount||0),r.cash_given==null?'—':money(r.cash_given),[r.vehicle_no,r.driver_name].filter(Boolean).join(' / ')||'—',r.issued_at||'—'].forEach(x=>tr.append(mk('td','',x)));if(r.id)attachCorrection(tr,tr.children[4],r.quantity,(del,amount)=>correctEntry('credit_issue',r.id,r.quantity,del,amount,3),3,'litres');else tr.append(mk('td','','—'));body.append(tr);} $('scCreditIssuedModalTotal').textContent=money(state.data.finances.credit_issued||0);$('scCreditEmpty').hidden=body.children.length>0;$('scCreditIssuedTable').hidden=!body.children.length;}
+ function renderSourceHistory(){const f=state.data.finances,body=$('scSources');body.replaceChildren();for(const r of f.adjustments||[]){const tr=mk('tr');tr.append(mk('td','',r.adjustment_kind.replace(/_/g,' ')),mk('td','',r.notes||r.reference_no||r.created_at),mk('td','sc-amount',money(r.amount)));if(r.adjustment_kind==='cash_handover')attachCorrection(tr,tr.children[2],r.amount,(del,amount)=>changeCashReceipt(r,del?'delete_cash_receipt':'edit_cash_receipt',amount));else attachCorrection(tr,tr.children[2],r.amount,(del,amount)=>correctEntry(r.adjustment_kind,r.id,r.amount,del,amount));body.append(tr);}
+   for(const r of (f.sources||[]).filter(r=>r.source_kind==='collection')){const tr=mk('tr');tr.append(mk('td','','Credit Collection'),mk('td','',r.ref||r.source_id),mk('td','sc-amount',money(r.amount)));attachCorrection(tr,tr.children[2],r.amount,(del,amount)=>correctEntry('collection',r.source_id,r.amount,del,amount));body.append(tr);}
+   for(const r of f.lube_lines||[]){const tr=mk('tr');tr.append(mk('td','','Lube Sale'),mk('td','',r.sale_ref+' · '+r.product_name+' · '+r.sold_qty),mk('td','sc-amount',money(r.line_total)));if(r.id){tr.children[1].append(mk('div','small text-muted','Rate: '+money(r.selling_rate)));attachCorrection(tr,tr.children[1],r.selling_rate,(del,amount)=>correctEntry('lube_line',r.id,r.selling_rate,del,amount),2,'selling rate');}else tr.append(mk('td','','—'));body.append(tr);}
+   emptyHistory(body,4);
+ }
+ function renderLubeHistory(){const body=$('scLubeHistory');if(!body||!state.data)return;body.replaceChildren();for(const r of state.data.finances.lube_lines||[]){const tr=mk('tr');[r.sale_ref,r.product_name,Number(r.sold_qty).toFixed(3),money(r.selling_rate),money(r.line_total)].forEach(v=>tr.append(mk('td','',v)));if(r.id)attachCorrection(tr,tr.children[3],r.selling_rate,(del,amount)=>correctEntry('lube_line',r.id,r.selling_rate,del,amount),2,'selling rate');else tr.append(mk('td','','—'));body.append(tr);}emptyHistory(body,6);}
+ function renderCollectionsHistory(){const records=(state.data.finances.sources||[]).filter(r=>r.source_kind==='collection').map(r=>({...r,id:r.source_id}));renderEditableHistory('scCollectionHistory',records,[r=>r.ref||r.id,r=>money(r.amount)],1,'collection');}
  function renderAdjustmentHistory(){if(!state.data)return;const all=state.data.finances.adjustments||[];
    const cash=all.filter(x=>x.adjustment_kind==='cash_handover');
    const advanced=all.filter(x=>x.adjustment_kind==='advance_returned');
    const expenses=all.filter(x=>x.adjustment_kind==='cashier_expense');
-   const colsCash=[(r,i)=>i+1,r=>r.transaction_date||String(r.created_at).slice(0,10),r=>money(r.amount),r=>r.notes||'—'];
-   putRows('scCashList',cash,colsCash);putRows('scCashModalHistory',cash,colsCash);$('scCashEmpty').hidden=cash.length>0;$('scCashHistoryWrap').hidden=cash.length===0;
-   putRows('scAdvanceHistory',advanced,[(r,i)=>i+1,r=>money(r.amount),r=>r.notes||'—',r=>r.transaction_date||String(r.created_at).slice(0,10)]);
-   putRows('scExpenseHistory',expenses,[(r,i)=>i+1,r=>r.expense_type||'Expense',r=>money(r.amount),r=>r.notes||'—']);
-   $('scCashModalTotal').textContent=money(state.data.finances.cash_handovers||0);
+   renderCashHistory('scCashList',cash);renderCashHistory('scCashModalHistory',cash);$('scCashEmpty').hidden=cash.length>0;$('scCashHistoryWrap').hidden=cash.length===0;
+   renderEditableHistory('scAdvanceHistory',advanced,[(r,i)=>i+1,r=>money(r.amount),r=>r.notes||'—',r=>r.transaction_date||String(r.created_at).slice(0,10)],1,'advance_returned');
+   renderEditableHistory('scExpenseHistory',expenses,[(r,i)=>i+1,r=>r.expense_type||'Expense',r=>money(r.amount),r=>r.notes||'—'],2,'cashier_expense');
+   renderEditableHistory('scOfficeHistory',all.filter(x=>x.adjustment_kind==='office_given'),[r=>r.transaction_date||String(r.created_at).slice(0,10),r=>money(r.amount),r=>r.notes||'—'],1,'office_given');
+   renderCreditHistory();renderCollectionsHistory();renderLubeHistory();
+   $('scCashModalTotal').textContent=money(state.data.finances.cash_handovers||0);$('scDenomSummary').textContent='Duty denominations: '+(denomText(state.data.finances.cash_denominations)||'None recorded')+' · Counted '+money(state.data.finances.cash_counted||0)+' · Not counted '+money(Number(state.data.finances.cash_handovers||0)-Number(state.data.finances.cash_counted||0));
    $('scAdvanceModalTotal').textContent=money(state.data.finances.adjustment_sums.advance_returned||0);
    $('scExpenseModalTotal').textContent=money(state.data.finances.adjustment_sums.cashier_expense||0);
  }
  function showOnly(id){modal(id).show();}
  function addCashRow(dateValue){const tbody=$('scCashEntryRows');if(tbody.children.length>=20)return;
    const tr=mk('tr');tr.dataset.token=uuid();
-   const dc=mk('td'),date=mk('input','form-control form-control-sm sc-cash-date');date.type='date';date.required=true;date.value=dateValue||state.data?.shift?.date||'';dc.append(date);tr.append(dc);
-   const ac=mk('td'),amount=mk('input','form-control form-control-sm sc-cash-amount');amount.type='number';amount.min='.01';amount.step='.01';amount.placeholder='0.00';amount.addEventListener('focus',()=>state.denomTarget=amount);ac.append(amount);tr.append(ac);tbody.append(tr);
+   const dc=mk('td'),date=mk('input','form-control form-control-sm sc-cash-date');date.type='date';date.required=true;date.value=dateValue||state.data?.working_date||'';date.min=state.data?.shift?.date||'';date.max=state.data?.working_date||'';dc.append(date);tr.append(dc);
+   const ac=mk('td'),amount=mk('input','form-control form-control-sm sc-cash-amount');amount.type='number';amount.min='.01';amount.step='.01';amount.placeholder='0.00';amount.addEventListener('focus',()=>{if($('scDenomPanel').hidden)state.denomTarget=amount;});ac.append(amount);tr.append(ac);const dc2=mk('td'),btn=mk('button','btn btn-sm btn-outline-secondary','Count cash');btn.type='button';btn.addEventListener('click',()=>openDenom(amount));dc2.append(btn,mk('div','small text-muted sc-row-denom','Not recorded'));tr.append(dc2);tr._denominations=null;tbody.append(tr);
  }
  function openCash(){if(!edit()||state.busy)return;const cash=state.data.methods.find(x=>x.code==='CASH');if(!cash){notice('Cash payment method is not configured in this branch.');return;}
-   const recipients=(state.data.handover_recipients||[]);if(!recipients.length){notice('Add an active manager or supervisor to receive office cash.');return;}
-   option($('scCashReceiver'),[['Select receiver',''],...recipients.map(x=>[x.name,x.id])]);$('scCashDeclaredInput').value=tenderInput(cash.id)?.value||'0';$('scCashDeclaredSave').hidden=!edit();$('scCashEntryRows').replaceChildren();
+   syncCashReceived();$('scCashEntryRows').replaceChildren();
    $('scCashBatchNotes').value='';for(let i=0;i<3;i++)addCashRow();$('scDenomPanel').hidden=true;$('scDenomGrid').replaceChildren();state.denomTarget=null;renderAdjustmentHistory();refreshModalContext();showOnly('scCashModal');
  }
- function initDenom(){const grid=$('scDenomGrid');grid.replaceChildren();[500,200,100,50,20,10,5,2,1].forEach(value=>{
-   const label=mk('label');label.append(mk('span','fw-semibold','₹'+value));const inp=mk('input','form-control form-control-sm');inp.type='number';inp.min=0;inp.step=1;inp.value='0';inp.dataset.denom=value;inp.addEventListener('input',recalcDenom);label.append(inp);grid.append(label);
- });recalcDenom();}
- function recalcDenom(){const sumVal=[...document.querySelectorAll('#scDenomGrid [data-denom]')].reduce((a,inp)=>a+Number(inp.dataset.denom)*Math.max(0,Math.floor(Number(inp.value)||0)),0);$('scDenomTotal').textContent=money(sumVal);return sumVal;}
- async function submitCash(e){e.preventDefault();if(!edit()||state.busy)return;const cash=state.data.methods.find(x=>x.code==='CASH');if(!cash)return notice('Cash payment method missing.');
+ const denomValues=[500,200,100,50,20,10,5,2,1];
+ function denomText(counts){return denomValues.filter(v=>Number(counts?.[v])>0).map(v=>'₹'+v+' × '+counts[v]).join(' · ');}
+ function denomEditor(grid,counts,onChange){grid.replaceChildren();denomValues.forEach(value=>{const label=mk('label');label.append(mk('span','fw-semibold','₹'+value));const inp=mk('input','form-control form-control-sm');inp.type='number';inp.min=0;inp.max=999999999;inp.step=1;inp.value=String(counts?.[value]||0);inp.dataset.denom=value;inp.addEventListener('input',onChange);label.append(inp);grid.append(label);});return grid;}
+ function readDenom(grid){let total=0;const counts={};for(const inp of grid.querySelectorAll('[data-denom]')){const raw=inp.value||'0';if(!/^(?:0|[1-9][0-9]{0,8})$/.test(raw))return null;const n=Number(raw);if(n){counts[inp.dataset.denom]=n;total+=Number(inp.dataset.denom)*n;}}return {counts,total};}
+ function openDenom(target){if(!target)return;state.denomTarget=target;const tr=target.closest('tr');$('scDenomPanel').hidden=false;$('scDenomTitle').textContent='Denominations — cash row '+(tr.sectionRowIndex+1);denomEditor($('scDenomGrid'),tr._denominations||{},recalcDenom);recalcDenom();}
+ function recalcDenom(){const d=readDenom($('scDenomGrid'));$('scDenomTotal').textContent=d?money(d.total):'Invalid count';return d;}
+ async function submitCash(e){e.preventDefault();if(!edit()||state.busy)return;if(!$('scDenomPanel').hidden){notice('Apply the denomination counts before saving.');return;}const cash=state.data.methods.find(x=>x.code==='CASH');if(!cash)return notice('Cash payment method missing.');
    const entries=[...$('scCashEntryRows').children].filter(tr=>tr.querySelector('.sc-cash-amount')?.value.trim()!=='').map(tr=>({kind:'cash_handover',amount:tr.querySelector('.sc-cash-amount').value,request_token:tr.dataset.token,
-      transaction_date:tr.querySelector('.sc-cash-date').value,notes:$('scCashBatchNotes').value.trim(),payment_method_id:cash.id,received_by:$('scCashReceiver').value}));
+      transaction_date:tr.querySelector('.sc-cash-date').value,notes:$('scCashBatchNotes').value.trim(),payment_method_id:cash.id,denominations:tr._denominations}));
    if(!entries.length){notice('Enter at least one cash amount.');return;}
    setBusy(true);try{const r=await api('add_adjustments_batch',{entries});modal('scCashModal').hide();notice(r.message,'success');await load(true);}
    catch(err){notice(err.message||'Could not record cash handover.');}finally{setBusy(false);}
@@ -956,7 +1191,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    $('scAdvanceAmount').value='';$('scAdvanceNotes').value='';$('scAdvanceRef').value='';state.advanceToken=uuid();renderAdjustmentHistory();refreshModalContext();showOnly('scAdvanceModal');
  }
  async function submitAdvance(e){e.preventDefault();if(!edit()||state.busy)return;setBusy(true);try{
-   const r=await api('add_adjustment',{kind:'advance_returned',amount:$('scAdvanceAmount').value,notes:$('scAdvanceNotes').value,
+   const r=await api('add_adjustment',{kind:'advance_returned',transaction_date:state.data.working_date,amount:$('scAdvanceAmount').value,notes:$('scAdvanceNotes').value,
      request_token:state.advanceToken,payment_method_id:$('scAdvanceMethod').value,reference_no:$('scAdvanceRef').value});
    modal('scAdvanceModal').hide();state.advanceToken=uuid();notice(r.message,'success');await load(true);
  }catch(err){notice(err.message||'Could not save advance returned.');}finally{setBusy(false);}}
@@ -973,7 +1208,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    $('scExpenseRef').value='';renderExpenseRows();renderAdjustmentHistory();refreshModalContext();showOnly('scExpenseModal');
  }
  async function submitExpense(e){e.preventDefault();if(!edit()||state.busy)return;const entries=[...$('scExpenseRows').querySelectorAll('tr[data-type-id]')].filter(tr=>tr.querySelector('.sc-expense-amount')?.value.trim()!=='').map(tr=>({
-   kind:'cashier_expense',expense_type_id:tr.dataset.typeId,amount:tr.querySelector('.sc-expense-amount').value,notes:tr.querySelector('.sc-expense-note').value,
+   kind:'cashier_expense',transaction_date:state.data.working_date,expense_type_id:tr.dataset.typeId,amount:tr.querySelector('.sc-expense-amount').value,notes:tr.querySelector('.sc-expense-note').value,
    payment_method_id:$('scExpensePaymentMethod').value,reference_no:$('scExpenseRef').value,request_token:tr.dataset.token}));
    if(!entries.length){notice('Enter at least one cashier expense amount.');return;}
    setBusy(true);try{const r=await api('add_adjustments_batch',{entries});modal('scExpenseModal').hide();notice(r.message,'success');await load(true);}
@@ -1007,13 +1242,13 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
      notice(r.message,'success');resetMasterForm();await refreshExpenseMaster();await load(true);}
    catch(err){notice(err.message||'Could not update expense name.');}finally{setBusy(false);}
  }
- function openReadings(){if(!edit()||state.busy)return;const body=$('scReadingEditRows');body.replaceChildren();
+ function openReadings(){if(!edit()||state.busy)return;const body=$('scReadingEditRows');body.replaceChildren();$('scTestingPeriods').replaceChildren();
    state.data.guns.forEach((g,i)=>{const tr=mk('tr');tr.dataset.assignment=g.assignment_id;tr.append(mk('td','',i+1),mk('td','fw-semibold',g.name+' – '+g.fuel),mk('td','',g.opening));
      const cc=mk('td'),closing=mk('input','form-control form-control-sm sc-reading-closing');closing.type='number';closing.min=g.opening;closing.step='.001';closing.required=true;
      closing.value=$('scClosing'+g.assignment_id)?.value||'';cc.append(closing);tr.append(cc);
      const tc=mk('td'),testing=mk('input','form-control form-control-sm sc-reading-testing');testing.type='number';testing.min=0;testing.step='.001';testing.required=true;
-     testing.value=$('scTest'+g.assignment_id)?.value||'0';tc.append(testing);tr.append(tc);body.append(tr);
-   });$('scReadingError').textContent='';showOnly('scReadingsModal');
+     testing.value=$('scTest'+g.assignment_id)?.value||'0';tc.append(testing);tr.append(tc);body.append(tr);closing.addEventListener('input',renderTestingPeriods);testing.addEventListener('input',renderTestingPeriods);
+   });renderTestingPeriods();$('scReadingError').textContent='';showOnly('scReadingsModal');
  }
  async function submitReadings(e){e.preventDefault();if(!edit()||state.busy)return;const updates=[];
    for(const tr of $('scReadingEditRows').querySelectorAll('tr[data-assignment]')){
@@ -1025,9 +1260,9 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
      }
      const boundary=(g.changes||[]).find(x=>meterMilli(x.meter)>cm);
      if(boundary){$('scReadingError').textContent=g.name+': closing below recorded rate-change meter '+Number(boundary.meter).toFixed(3);return;}
-     updates.push({id:g.assignment_id,closing,testing});
+     const allocation={};$('scTestingPeriods').querySelectorAll('input[data-test-key]').forEach(n=>{if(n.dataset.assignment===String(g.assignment_id))allocation[n.dataset.testKey]=n.value;});const calc=calculateTest(g,closing,testing,allocation);if(calc.error){$('scReadingError').textContent=g.name+': '+calc.error;return;}updates.push({id:g.assignment_id,closing,testing,allocation:calc.allocation});
    }
-   for(const x of updates){$('scClosing'+x.id).value=x.closing;$('scTest'+x.id).value=x.testing;}
+   for(const x of updates){$('scClosing'+x.id).value=x.closing;$('scTest'+x.id).value=x.testing;state.testingAllocations[x.id]=x.allocation;}
    recalc();const a=account();if(a.errors.length){$('scReadingError').textContent=a.errors.join(' · ');return;}
    setBusy(true);try{const r=await api('save_draft',payload());modal('scReadingsModal').hide();notice(r.message,'success');await load(true);}
    catch(err){$('scReadingError').textContent=err.message||'Could not save readings.';notice(err.message);}finally{setBusy(false);}
@@ -1051,7 +1286,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    }
    if(!body.children.length){const tr=mk('tr'),td=mk('td','text-muted','Select a fuel above to enter readings for all its active guns.');td.colSpan=4;tr.append(td);body.append(tr);}
  }
- async function openRate(){if(!edit()||state.busy)return;
+ async function openRate(){if(!edit()||state.busy)return;if(AppRuntime.workingDate()!==AppRuntime.actualToday()){notice('For a historical rate, use the Fuel Rate page with the selected Working Date.');return;}
    setBusy(true);try{const r=await App.api('api/fuel-rate.php');if(!(r.data.allowed_actions||[]).map(Number).includes(3))throw Error('Fuel Rate Update permission is required.');
      state.rateData=r.data;renderRateRows();const reading=$('scReadingsModal');reading.addEventListener('hidden.bs.modal',function once(){reading.removeEventListener('hidden.bs.modal',once);showOnly('scRateModal');});
      modal('scReadingsModal').hide();
@@ -1079,14 +1314,11 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    $('scReload').addEventListener('click',()=>load());$('scSaveDraft').addEventListener('click',saveDraft);$('scSaveReadings').addEventListener('click',openReadings);$('scChangeReadings').addEventListener('click',openReadings);$('scEndDuty').addEventListener('click',endDuty);
    document.querySelectorAll('[data-adjust]').forEach(el=>el.addEventListener('click',()=>adjust(el.dataset.adjust)));
    $('scAdjustmentForm').addEventListener('submit',submitAdjustment);$('scOpenLube').addEventListener('click',lubeOpen);$('scLubeForm').addEventListener('submit',submitLube);
-   $('scOpenCredit').addEventListener('click',creditOpen);$('scCreditForm').addEventListener('submit',submitCredit);
+   $('scCsCount').addEventListener('change',()=>csResize(Number($('scCsCount').value)));$('scCsMore').addEventListener('click',()=>{csResize(Math.min(50,csRows().length+5));});$('scCsSearch').addEventListener('input',()=>csRows().forEach(csRefreshCustomers));document.querySelectorAll('.sc-cs-disable-check').forEach(el=>el.addEventListener('change',csApplyDisabled));$('scCsAddCustomer').addEventListener('click',csOpenCustomer);$('scCsCustomerCancel').addEventListener('click',()=>{if(!state.busy)csCloseCustomer();});$('scCsCustomerForm').addEventListener('submit',csAddCustomer);$('scCreditSalesModal').addEventListener('keydown',csCustomerKey,true);$('scCreditSalesModal').addEventListener('hide.bs.modal',e=>{if(!$('scCsCustomerPopup').hidden){e.preventDefault();if(!state.busy)csCloseCustomer();}});$('scSaveCreditBatch').addEventListener('click',csSaveBatch);$('scOpenCredit').addEventListener('click',creditOpen);$('scCreditForm').addEventListener('submit',submitCredit);
    $('scLinkExisting').addEventListener('click',()=>modal('scLinkModal').show());$('scLinkForm').addEventListener('submit',submitLink);
    $('scReadingsForm').addEventListener('submit',submitReadings);$('scRateOpen').addEventListener('click',openRate);$('scRateForm').addEventListener('submit',submitRate);
-   $('scCashDeclaredSave').addEventListener('click',async()=>{const method=methodFor('CASH');if(!method||!edit())return;
-     const amount=$('scCashDeclaredInput').value.trim();if(!/^\d+(?:\.\d{1,2})?$/.test(amount)){notice('Enter valid cash declaration.');return;}
-     const inp=tenderInput(method.id),prior=inp.value;inp.value=amount;if(await saveDraft()){tenderSummary();notice('Cash declaration saved.','success');}else inp.value=prior;recalc();});
-   $('scCashForm').addEventListener('submit',submitCash);$('scAddCashRow').addEventListener('click',()=>addCashRow());$('scDenomButton').addEventListener('click',()=>{$('scDenomPanel').hidden=!$('scDenomPanel').hidden;if(!$('scDenomPanel').hidden)initDenom();});
-   $('scApplyDenom').addEventListener('click',()=>{const target=state.denomTarget||$('scCashEntryRows').querySelector('.sc-cash-amount');if(target){target.value=recalcDenom().toFixed(2);target.focus();}$('scDenomPanel').hidden=true;});
+   $('scCashForm').addEventListener('submit',submitCash);$('scAddCashRow').addEventListener('click',()=>addCashRow());$('scDenomButton').addEventListener('click',()=>openDenom(state.denomTarget||$('scCashEntryRows').querySelector('.sc-cash-amount')));
+   $('scApplyDenom').addEventListener('click',()=>{const target=state.denomTarget,d=recalcDenom();if(!d){notice('Enter whole nonnegative counts.');return;}if(target){const tr=target.closest('tr');tr._denominations=Object.keys(d.counts).length?d.counts:null;tr.querySelector('.sc-row-denom').textContent=denomText(d.counts)||'Not recorded';if(tr._denominations)target.value=d.total.toFixed(2);target.focus();}$('scDenomPanel').hidden=true;});
    $('scAdvanceForm').addEventListener('submit',submitAdvance);$('scExpenseForm').addEventListener('submit',submitExpense);$('scExpenseManage').addEventListener('click',openMaster);$('scExpenseMasterForm').addEventListener('submit',submitMaster);$('scExpenseMasterCancel').addEventListener('click',resetMasterForm);
    $('scExpenseMasterModal').addEventListener('hidden.bs.modal',()=>{if(state.data?.shift?.status===1){renderExpenseRows();showOnly('scExpenseModal');}});
    $('scConfirmYes').addEventListener('click',confirmEndDuty);$('scConfirmPrint').addEventListener('click',()=>window.print());

@@ -131,7 +131,7 @@ $headScripts = ['https://code.jquery.com/jquery-3.7.1.min.js', 'https://cdn.data
                             };
 
                         function dates() {
-                            const dt = new Date(),
+                            const dt = new Date(AppRuntime.workingDate()+'T12:00:00'),
                                 first = new Date(dt.getFullYear(), dt.getMonth(), 1);
                             const fmt = x => [x.getFullYear(), String(x.getMonth() + 1).padStart(2, '0'), String(x.getDate()).padStart(2, '0')].join('-');
                             E('lnFrom').value = fmt(first);

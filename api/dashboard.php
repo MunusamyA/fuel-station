@@ -121,7 +121,7 @@ if (($_GET['view'] ?? '') === 'fuel') {
     $payload['summary'] = [
         'fuel_sales'=>$fuelTotal, 'petrol_litres'=>$petrol,
         'diesel_litres'=>$diesel, 'lube_sales'=>$lube,
-        'credit_collections'=>$creditCollections, 'total_line_sales'=>$fuelTotal+$lube,
+        'credit_collections'=>$creditCollections, 'total_line_sales'=>erp_calc_total_sales($fuelTotal,$lube),
     ];
 
     // Method breakdown is of recorded, non-failed credit receipts only.

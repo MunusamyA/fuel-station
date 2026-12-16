@@ -263,7 +263,7 @@ function printReport(){
  w.document.getElementById('reportTotal').textContent='Total: '+monetary(total/100);
  w.focus();w.print();
 }
-function start(){const d=new Date(),local=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);$('oerDate').value=local;$('oerTo').value=local;$('oerSalaryDate').value=local;$('oerFrom').value=local.slice(0,8)+'01';$('oerReportFrom').value=$('oerFrom').value;$('oerReportTo').value=local;
+function start(){const local=AppRuntime.workingDate();$('oerDate').value=local;$('oerTo').value=local;$('oerSalaryDate').value=local;$('oerFrom').value=local.slice(0,8)+'01';$('oerReportFrom').value=$('oerFrom').value;$('oerReportTo').value=local;
  const dsrDate=new URLSearchParams(location.search).get('date')||'';if(/^\d{4}-\d{2}-\d{2}$/.test(dsrDate)&&dsrDate<=local&&Number.isFinite(Date.parse(dsrDate))&&new Date(dsrDate).toISOString().slice(0,10)===dsrDate){$('oerFrom').value=$('oerTo').value=$('oerReportFrom').value=$('oerReportTo').value=dsrDate;}
  $('oerAddType').onclick=async()=>{try{await loadMaster();show('oerTypesModal');}catch(e){tell(e.message||'Unable to open types.',true);}};
  $('oerTypeForm').onsubmit=async e=>{e.preventDefault();if(!masterCan(2))return;const name=$('oerTypeName').value.trim();if(name){await saveMaster('create',{name});$('oerTypeName').value='';}};

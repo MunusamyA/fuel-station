@@ -13,8 +13,8 @@ $headScripts=['https://code.jquery.com/jquery-3.7.1.min.js','https://cdn.datatab
 <script src="assets/js/toaster.js"></script><script src="assets/js/app.js"></script><script src="assets/js/theme.js"></script><script src="assets/js/layout.js"></script><script src="assets/js/global-select.js"></script><script src="assets/js/datatable.js"></script>
 <div class="page-head"><div><h1>Lubes Sales Report</h1><p>Date-wise sales, quantities and revenue.</p></div><div class="buttons d-flex flex-wrap gap-2"><a href="lubes-sales.php" class="btn btn-outline-primary"><i data-lucide="arrow-left"></i> Office Sales</a></div></div>
 <div id="pageMessage" class="alert alert-warning" hidden role="status"></div><div class="card mb-3"><div class="card-body"><form id="periodForm"><div class="row row-cols-1 row-cols-md-2 row-cols-xl-4 g-3 align-items-end">
-<div class="col"><label class="form-label" for="dateFrom">Start Date</label><input id="dateFrom" type="date" required class="form-control" value="<?php echo web_h(date('Y-m-01')); ?>"></div>
-<div class="col"><label class="form-label" for="dateTo">End Date</label><input id="dateTo" type="date" required class="form-control" value="<?php echo web_h(date('Y-m-d')); ?>"></div>
+<div class="col"><label class="form-label" for="dateFrom">Start Date</label><input id="dateFrom" type="date" required class="form-control" data-working-date-default="month" value="<?php echo web_h(date('Y-m-01')); ?>"></div>
+<div class="col"><label class="form-label" for="dateTo">End Date</label><input id="dateTo" type="date" required class="form-control" data-working-date-default="day" value="<?php echo web_h(date('Y-m-d')); ?>"></div>
 <div class="col"><label class="form-label" for="textSearch">Search</label><input id="textSearch" type="search" class="form-control" placeholder="Search records..."></div>
 <div class="col"><button class="btn btn-primary" type="submit"><i data-lucide="search"></i> Show Report</button></div>
 </div></form></div></div>

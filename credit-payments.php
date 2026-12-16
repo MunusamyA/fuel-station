@@ -158,6 +158,9 @@ $ledgerUrl = 'credit-ledger.php' . (isset($_GET['ref']) ? '?ref=' . rawurlencode
    for(const item of items||[]){if(filterActive&&Number(item.status)!==1)continue;option(s,item.id,item[property]+(Number(item.status)===0?' (Inactive)':''));}
    if([...s.options].some(o=>o.value===keep))s.value=keep;
  }
+ function cpCountText(c){return [500,200,100,50,20,10,5,2,1].filter(v=>Number(c?.[v])>0).map(v=>'₹'+v+' × '+c[v]).join(' · ');}
+ function cpRowCounts(tr){let total=0;const counts={};for(const inp of tr.querySelectorAll('[data-denom]')){const raw=inp.value||'0';if(!/^(?:0|[1-9][0-9]{0,8})$/.test(raw))throw Error('Enter whole nonnegative cash counts.');const n=Number(raw);if(n){counts[inp.dataset.denom]=n;total+=n*Number(inp.dataset.denom);}}return {counts,total};}
+ function cpSetupCounts(tr){const cell=tr.querySelector('.cp-amount').parentElement,details=document.createElement('details'),summary=document.createElement('summary'),grid=document.createElement('div'),label=document.createElement('small');summary.textContent='Count cash';summary.className='small';grid.className='d-flex flex-wrap gap-1';details.append(summary,grid,label);cell.append(details);for(const value of [500,200,100,50,20,10,5,2,1]){const l=document.createElement('label'),input=document.createElement('input');l.className='small';l.textContent='₹'+value;input.type='number';input.min=0;input.max=999999999;input.step=1;input.style.width='74px';input.className='form-control form-control-sm';input.dataset.denom=value;l.append(input);grid.append(l);input.addEventListener('input',()=>{try{const d=cpRowCounts(tr);label.textContent=money(d.total);if(d.total)tr.querySelector('.cp-amount').value=d.total.toFixed(2);}catch(e){label.textContent=e.message;}});}const sync=()=>{const cash=state.options.payment_methods.find(x=>String(x.id)===tr.querySelector('.cp-method').value)?.method_code==='CASH';details.hidden=!cash;if(!cash){grid.querySelectorAll('input').forEach(x=>x.value='');label.textContent='';details.open=false;}};tr.querySelector('.cp-method').addEventListener('change',sync);sync();}
  function row(){if(E('cpEntryRows').children.length>=50)return;
    const tr=document.createElement('tr');tr.className='cp-entry-row';
    tr.innerHTML='<td class="cp-serial"></td><td><select class="form-select form-select-sm cp-customer"><option value="">Select Customer</option></select><input type="date" class="form-control form-control-sm cp-date" hidden></td>'+
@@ -169,8 +172,8 @@ $ledgerUrl = 'credit-ledger.php' . (isset($_GET['ref']) ? '?ref=' . rawurlencode
    fillSelect(tr.querySelector('.cp-customer'),state.options?.customers,'Select Customer','name',true);
    fillSelect(tr.querySelector('.cp-method'),state.options?.payment_methods,'Select Mode','method_name');
    const cash=(state.options?.payment_methods||[]).find(m=>m.method_code==='CASH');
-   if(cash)tr.querySelector('.cp-method').value=String(cash.id);
-   tr.querySelector('.cp-date').value=state.options?.today||'';
+   if(cash)tr.querySelector('.cp-method').value=String(cash.id);cpSetupCounts(tr);
+   tr.querySelector('.cp-date').value=AppRuntime.workingDate();
    tr.querySelector('.cp-remove').addEventListener('click',()=>{tr.remove();numberRows();changeToken();sumRows();});
    tr.addEventListener('input',()=>{changeToken();sumRows();});tr.addEventListener('change',()=>{changeToken();sumRows();});
    numberRows();syncModeRow(tr);icons();
@@ -190,7 +193,7 @@ $ledgerUrl = 'credit-ledger.php' . (isset($_GET['ref']) ? '?ref=' . rawurlencode
    for(const tr of E('cpEntryRows').children){index++;const v=s=>tr.querySelector(s).value.trim();
      const amount=v('.cp-amount'),ref=v('.cp-reference'),group=v('.cp-customer'),date=v('.cp-date'),method=v('.cp-method');
      // Entirely untouched rows are ignored; partial rows must be corrected.
-     const untouched=!amount&&!ref&&(state.mode==='date'?!group:!date||date===state.options.today);
+     const untouched=!amount&&!ref&&(state.mode==='date'?!group:!date||date===AppRuntime.workingDate());
      if(untouched)continue;
      if(!/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(amount)||Number(amount)<=0)throw Error('Enter a valid amount on row '+index+'.');
      if(!method)throw Error('Select payment mode on row '+index+'.');
@@ -200,7 +203,7 @@ $ledgerUrl = 'credit-ledger.php' . (isset($_GET['ref']) ? '?ref=' . rawurlencode
      if(state.mode==='customer'&&!date)throw Error('Select date on row '+index+'.');
      result.push({group_id:state.mode==='date'?group:E('cpFixedCustomer').value,
        date:state.mode==='customer'?date:E('cpFixedDate').value,
-       amount,method_id:method,reference_no:ref});
+       amount,method_id:method,reference_no:ref,denominations:(()=>{const d=cpRowCounts(tr);if(d.total&&Number(amount)!==d.total)throw Error('Denomination total must match payment amount on row '+index+'.');return d.total?d.counts:null;})()});
    }
    return result;
  }
@@ -267,7 +270,7 @@ $ledgerUrl = 'credit-ledger.php' . (isset($_GET['ref']) ? '?ref=' . rawurlencode
  async function viewReceipt(id){clearError();try{const r=await App.api(API+'?'+new URLSearchParams({view:'receipt',id}));const x=r.data||{};
    E('cpReceiptNumber').textContent=x.receipt_no||'—';E('cpReceiptCustomer').textContent=x.customer_name||'—';
    E('cpReceiptDate').textContent=String(x.received_at||'—');E('cpReceiptEmployee').textContent=x.cashier||'—';
-   E('cpReceiptAmount').textContent=money(x.amount);E('cpReceiptStatus').textContent=Number(x.status)===1?'Posted':'Reversed';
+   E('cpReceiptAmount').textContent=money(x.amount);let counts=null;try{counts=JSON.parse(x.denominations_json||'null');}catch(e){}E('cpReceiptAmount').textContent+=counts?' · '+cpCountText(counts):'';E('cpReceiptStatus').textContent=Number(x.status)===1?'Posted':'Reversed';
    const body=E('cpReceiptModes');body.replaceChildren();for(const entry of x.allocations||[]){const tr=document.createElement('tr');
      for(const item of [entry.method_name||'—',entry.reference_no||'—',money(entry.amount)]){
        const td=document.createElement('td');td.textContent=item;tr.append(td);}
@@ -282,7 +285,7 @@ $ledgerUrl = 'credit-ledger.php' . (isset($_GET['ref']) ? '?ref=' . rawurlencode
    const logged=state.options.employees?.find(e=>Number(e.user_id)>0&&Number(e.user_id)===Number(state.options.logged_in_user_id));
    if(logged)E('cpEmployee').value=String(logged.id);
    else if(state.options.employees?.length===1)E('cpEmployee').value=String(state.options.employees[0].id);
-   const today=state.options.today;E('cpFixedDate').value=today;E('cpFrom').value=today.slice(0,8)+'01';E('cpTo').value=today;
+   const today=AppRuntime.workingDate();E('cpFixedDate').value=today;E('cpFrom').value=today.slice(0,8)+'01';E('cpTo').value=today;
    const d=new Date();E('cpTime').value=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
    for(let i=0;i<10;i++)row();
    if(preselected&&[...E('cpFixedCustomer').options].some(o=>o.value===String(preselected))){E('cpFixedCustomer').value=String(preselected);E('cpFilterCustomer').value=String(preselected);}

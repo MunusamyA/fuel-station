@@ -134,7 +134,7 @@ function dsr_report(PDO $db,int $branch,int $company,string $date,int $shift,int
             && (float)$g['closing']>=(float)$g['opening'] && $testing>=0
             && $testing<=((float)$g['closing']-(float)$g['opening']);
         if(!$valid){$gunByTank[$tid]['pending']=true;continue;}
-        $gunByTank[$tid]['litres']+=round((float)$g['closing']-(float)$g['opening']-$testing,3);
+        $gunByTank[$tid]['litres']+=erp_calc_meter_net_rounded((float)$g['opening'],(float)$g['closing'],$testing);
         $gunByTank[$tid]['testing']+=$testing;
     }
     $groups=[];
@@ -145,9 +145,9 @@ function dsr_report(PDO $db,int $branch,int $company,string $date,int $shift,int
         $opening=$g['opening']===null?null:(float)$g['opening'];
         $closing=$g['closing']===null?null:(float)$g['closing'];
         $testing=$final?(float)($saved['readings'][(string)$g['assignment_id']]['testing']??0):null;
-        $gross=$opening!==null && $closing!==null?round($closing-$opening,3):null;
+        $gross=$opening!==null && $closing!==null?erp_calc_meter_volume($opening,$closing):null;
         $sold=$final && $gross!==null && $testing!==null && $gross>=0 && $testing>=0 && $testing<=$gross
-            ?round($gross-$testing,3):null;
+            ?erp_calc_net_litres($gross,$testing):null;
         $amount=null;
         if ($sold!==null) {
             foreach(($saved['summary']['fuel']['rows']??[]) as $line) {
@@ -215,12 +215,12 @@ function dsr_report(PDO $db,int $branch,int $company,string $date,int $shift,int
     $r['product_sales']=array_values($products);
     $r['summary']['sales']=round(array_sum(array_column($r['product_sales'],'amount')),2);
     $r['summary']['credit_sales']=round($creditTotal,2);
-    $r['summary']['direct_sales']=round($r['summary']['sales']-$creditTotal,2);
+    $r['summary']['direct_sales']=erp_calc_money_difference($r['summary']['sales'],$creditTotal);
 
     $r['collections']=dsr_rows($db,'SELECT c.receipt_no,c.amount,c.received_at,COALESCE(ig.name,\'Other Credit\') AS customer
           FROM collections c LEFT JOIN indent_groups ig ON ig.id=c.indent_group_id
           WHERE c.branch_id=? AND c.operational_day_id=? AND c.status=1 ORDER BY c.received_at,c.id',[$branch,$dayId]);
-    $r['summary']['credit_collections']=round(array_sum(array_map('floatval',array_column($r['collections'],'amount'))),2);
+    $r['summary']['credit_collections']=erp_calc_sum_amounts(array_column($r['collections'],'amount'));
     $r['payments']=dsr_rows($db,'SELECT pm.method_code,pm.method_name,pa.clearing_status,SUM(pa.amount) AS amount
           FROM payment_allocations pa JOIN collections c ON c.id=pa.collection_id
           JOIN payment_methods pm ON pm.id=pa.payment_method_id
@@ -242,7 +242,7 @@ function dsr_report(PDO $db,int $branch,int $company,string $date,int $shift,int
            FROM other_income_receipts oi JOIN payment_methods pm ON pm.id=oi.payment_method_id
            WHERE oi.branch_id=? AND oi.operational_day_id=? AND oi.status=1 ORDER BY oi.id',[$branch,$dayId]);
     }
-    $r['summary']['other_income']=dsr_has($db,'other_income_receipts')?round(array_sum(array_map('floatval',array_column($r['income'],'amount'))),2):null;
+    $r['summary']['other_income']=dsr_has($db,'other_income_receipts')?erp_calc_sum_amounts(array_column($r['income'],'amount')):null;
     if (!dsr_has($db,'other_income_receipts')) $r['warnings'][]='Other Income table is not installed; miscellaneous income totals are unavailable.';
     $r['shortages']=dsr_rows($db,'SELECT emp.id AS employee_id,emp.name AS cashier,csc.difference_amount AS difference,csc.declared_amount,csc.notes
        FROM cashier_shift_closings csc JOIN employee_shifts es ON es.id=csc.shift_id
@@ -257,7 +257,7 @@ function dsr_report(PDO $db,int $branch,int $company,string $date,int $shift,int
           JOIN fuel_types ft ON ft.id=t.fuel_type_id
           WHERE p.branch_id=? AND p.status=2 AND COALESCE(DATE(pi.received_at),p.invoice_date)=?
           ORDER BY p.id,pi.id',[$branch,$branch,$date]);
-    $r['summary']['purchases']=round(array_sum(array_map('floatval',array_column($r['purchases'],'amount'))),2);
+    $r['summary']['purchases']=erp_calc_sum_amounts(array_column($r['purchases'],'amount'));
 
     // Lubes Barrel mappings are stored in the existing Settings master, not fuel_tanks.
     // Return labels only: the present schema has no measured litre-based barrel dip events.
@@ -310,11 +310,11 @@ function dsr_report(PDO $db,int $branch,int $company,string $date,int $shift,int
             $byGun=$gunByTank[$tid]??null;
             $gunLitres=$byGun && !$byGun['pending']?round($byGun['litres'],3):null;
             $testing=$byGun && !$byGun['pending']?round($byGun['testing'],3):null;
-            $dipSales=$op!==null && $cl!==null?round($op+(float)$pq-$cl,3):null;
+            $dipSales=$op!==null && $cl!==null?erp_calc_dsr_dip_sales($op,(float)$pq,$cl):null;
             $r['dip'][]=['tank'=>$tank['tank_code'],'fuel'=>$tank['fuel_name'], 'opening'=>$op,
               'purchase'=>(float)$pq,'closing'=>$cl,'measured'=>$cl!==null,
               'dip_sales'=>$dipSales,'gun_sales'=>$gunLitres,'testing'=>$testing,
-              'variation'=>$dipSales!==null && $gunLitres!==null?round($dipSales-$gunLitres,3):null];
+              'variation'=>$dipSales!==null && $gunLitres!==null?erp_calc_stock_variance($dipSales,$gunLitres):null];
         }
         if(count(array_filter($r['dip'],static fn($v)=>$v['closing']===null)))
             $r['warnings'][]='Dip stock is incomplete: measured closing litres have not been entered for every tank.';

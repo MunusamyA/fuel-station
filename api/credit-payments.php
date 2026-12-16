@@ -137,7 +137,8 @@ function cp_save(PDO $db,int $branch,int $company,array $user,array $raw,int $me
         $reference=trim((string)($r['reference_no']??''));
         if(mb_strlen($reference)>100||preg_match('/[\x00-\x1f\x7f]/',$reference))cp_fail('Invalid reference on row '.$rowNo.'.');
         $customers[$group]=true;$methods[$method]=true;$dates[$date]=true;
-        $prepared[]=['group_id'=>$group,'date'=>$date,'at'=>$receivedAt,'method_id'=>$method,'amount'=>$amount,'reference'=>$reference];
+        $counts=erp_calc_cash_denominations($r['denominations']??null,$amount);
+        $prepared[]=['denominations'=>$counts,'group_id'=>$group,'date'=>$date,'at'=>$receivedAt,'method_id'=>$method,'amount'=>$amount,'reference'=>$reference];
     }
     $db->beginTransaction();
     // Lock each relevant business day in deterministic order to prevent mid-save day closing.
@@ -160,11 +161,12 @@ function cp_save(PDO $db,int $branch,int $company,array $user,array $raw,int $me
         $methodData[$id]=$m;
     }
     foreach($prepared as $i=>$entry){
+        if($entry['denominations']!==null&&$methodData[$entry['method_id']]['method_code']!=='CASH')cp_fail('Denominations are only for cash payments.');
         if((int)$methodData[$entry['method_id']]['requires_reference']===1&&$entry['reference']==='')
             cp_fail('Enter a reference number for payment row '.($i+1).'.');
     }
     $check=$db->prepare('SELECT id FROM collections WHERE branch_id=? AND receipt_no=? LIMIT 1');
-    $insert=$db->prepare('INSERT INTO collections (branch_id,operational_day_id,indent_group_id,received_by,receipt_no,amount,received_at,status) VALUES (?,?,?,?,?,?,?,1)');
+    $insert=$db->prepare('INSERT INTO collections (branch_id,operational_day_id,indent_group_id,received_by,receipt_no,amount,received_at,status,denominations_json) VALUES (?,?,?,?,?,?,?,1,?)');
     $allocation=$db->prepare('INSERT INTO payment_allocations (collection_id,payment_method_id,amount,reference_no,reference_date,clearing_status) VALUES (?,?,?,?,?,2)');
     $saved=[];
     foreach($prepared as $i=>$entry){
@@ -172,14 +174,14 @@ function cp_save(PDO $db,int $branch,int $company,array $user,array $raw,int $me
         $receipt='CP-'.str_replace('-','',$entry['date']).'-'.strtoupper(substr(hash('sha256',$token.':'.$i),0,16));
         $check->execute([$branch,$receipt]);
         if($check->fetchColumn())cp_fail('This payment batch was already posted. Reload the payment history before submitting again.',409);
-        $insert->execute([$branch,$dayIds[$entry['date']],$entry['group_id'],$employee,$receipt,$entry['amount'],$entry['at']]);
+        $insert->execute([$branch,$dayIds[$entry['date']],$entry['group_id'],$employee,$receipt,$entry['amount'],$entry['at'],$entry['denominations']===null?null:json_encode($entry['denominations'],JSON_THROW_ON_ERROR)]);
         $id=(int)$db->lastInsertId();
         $allocation->execute([$id,$entry['method_id'],$entry['amount'],$entry['reference']?:null,$entry['date']]);
         $saved[]=['id'=>$id,'receipt_no'=>$receipt];
     }
     audit_log((int)$user['id'],ACTION_RECEIVE_PAYMENT,[
       'company_id'=>$company,'branch_id'=>$branch,'menu_id'=>$menuId,
-      'new_data'=>['operation'=>'bulk_collect','count'=>count($saved),'receipt_ids'=>array_column($saved,'id')]
+      'new_data'=>['operation'=>'bulk_collect','count'=>count($saved),'receipt_ids'=>array_column($saved,'id'),'denominations'=>array_column($prepared,'denominations')]
     ]);
     $db->commit();
     json_success(count($saved).' payment(s) collected successfully.',['saved'=>$saved,'count'=>count($saved)]);

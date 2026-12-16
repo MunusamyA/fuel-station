@@ -113,7 +113,7 @@ function cae_rows(PDO $db,int $branch,array $filters): array {
         $notes=trim((string)($entry['notes']??($parts[1]??'')));
         if($name==='')$name='Other Expense';
         if($type!=='' && mb_strtolower($name,'UTF-8')!==mb_strtolower($type,'UTF-8'))continue;
-        $amount=(float)$r['amount'];$totalPaise+=(int)round($amount*100);
+        $amount=(float)$r['amount'];$totalPaise+=erp_calc_cents($amount);
         $types[mb_strtolower($name,'UTF-8')]=$name;
         $rows[]=['id'=>$id,'date'=>(string)$r['business_date'],'cashier_id'=>(int)$r['cashier_id'],
             'cashier_name'=>(string)$r['cashier_name'],'shift_id'=>(int)$r['work_shift_id'],

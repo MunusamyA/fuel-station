@@ -2,6 +2,62 @@
 /** Fuel Station ERP – branch-scoped cashier duty reconciliation. */
 declare(strict_types=1);
 require_once dirname(__DIR__).'/include/bootstrap.php';
+/** Local duty-period helpers using the existing working date and shift master. */
+function duty_period_end(string $date,string $start,string $endDate,string $endTime): string {
+    $d=DateTimeImmutable::createFromFormat('!Y-m-d',$endDate);
+    if(!$d || $d->format('Y-m-d')!==$endDate || !preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/D',$endTime)) throw new RuntimeException('Choose a valid shift closing date and time.',422);
+    $end=$endDate.' '.$endTime.(strlen($endTime)===5?':00':'');
+    if($end<=$start || $endDate<$date || $endDate>(new DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d') || (new DateTimeImmutable($end))->getTimestamp()-(new DateTimeImmutable($start))->getTimestamp()>86400) throw new RuntimeException('Planned closing must be after opening, within 24 hours. Select the next date for night shift.',422);
+    return $end;
+}
+
+function duty_period_default(string $date,string $configuredStart,string $configuredEnd): string {
+    $day=new DateTimeImmutable($date);
+    if($configuredEnd<=$configuredStart)$day=$day->modify('+1 day');
+    return $day->format('Y-m-d').' '.(strlen($configuredEnd)===5?$configuredEnd.':00':$configuredEnd);
+}
+
+function duty_period_overlap(string $start,string $end,string $otherStart,?string $otherEnd): bool {
+    return $otherStart<$end && ($otherEnd===null || $otherEnd>$start);
+}
+
+function duty_meter_compare(string $a,string $b): int {
+    // Readings are DECIMAL with 3 places; avoid float precision loss.
+    $norm=static function(string $v):string{[$n,$f]=array_pad(explode('.',$v,2),2,'');return str_pad(ltrim($n,'0'),18,'0',STR_PAD_LEFT).str_pad(substr($f,0,3),3,'0');};
+    return strcmp($norm($a),$norm($b));
+}
+
+function duty_shift_end_sql(string $alias='es'): string {
+    if(!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/D',$alias)) throw new InvalidArgumentException('Invalid SQL alias');
+    $end='TIMESTAMP(DATE_ADD(dp_od.business_date, INTERVAL (dp_ws.end_time <= dp_ws.start_time) DAY), dp_ws.end_time)';
+    return '(SELECT '.$end.' FROM operational_days dp_od JOIN work_shifts dp_ws ON dp_ws.id='.$alias.'.work_shift_id AND dp_ws.branch_id=dp_od.branch_id WHERE dp_od.id='.$alias.'.operational_day_id AND dp_ws.start_time IS NOT NULL AND dp_ws.end_time IS NOT NULL AND dp_ws.end_time<>dp_ws.start_time AND '.$end.' > '.$alias.'.started_at AND DATE('.$alias.'.started_at)=dp_od.business_date)';
+}
+header('Cache-Control: no-store, private');
+
+/** Local cashier duty date and fuel rate rules. */
+function duty_now(): string { return (new DateTimeImmutable('now',new DateTimeZone('Asia/Kolkata')))->format('Y-m-d H:i:s'); }
+function duty_stamp(string $date,mixed $time,bool $closing=false): string {
+    $now=duty_now();
+    if ($time===null || $time==='') $stamp=$date===substr($now,0,10)?$now:$date.($closing?' 23:59:59':' 00:00:00');
+    else {
+        if (!is_string($time)||!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/D',$time)) throw new RuntimeException('Enter a valid actual duty time.',422);
+        $stamp=$date.' '.$time.(strlen($time)===5?':00':'');
+    }
+    if ($stamp>$now) throw new RuntimeException('Duty date/time cannot be in the future.',422);
+    return $stamp;
+}
+function duty_start_rate(PDO $db,int $branch,int $fuel,string $start,array $events): ?array {
+    $date=substr($start,0,10);
+    $q=$db->prepare('SELECT id,rate,effective_at FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at<=? ORDER BY effective_at DESC,id DESC LIMIT 1');
+    $q->execute([$branch,$fuel,$start]);$prior=$q->fetch(PDO::FETCH_ASSOC);
+    if ($prior && substr($prior['effective_at'],0,10)===$date) return $prior;
+    // Daily rate entered later on the selected date may be used as the initial rate.
+    // If a real rate-change meter event exists, retain the actual earlier rate.
+    $q=$db->prepare('SELECT id,rate,effective_at FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at>=? AND effective_at<DATE_ADD(?, INTERVAL 1 DAY) ORDER BY effective_at,id LIMIT 1');
+    $q->execute([$branch,$fuel,$date,$date]);$first=$q->fetch(PDO::FETCH_ASSOC);
+    if ($first && $prior && in_array((int)$first['id'],array_map(static fn($e)=>(int)($e['fuel_price_id']??0),$events),true)) return $prior;
+    return $first?:($prior?:null);
+}
 
 function csc_bad(string $message,int $status=422): never { throw new RuntimeException($message,$status); }
 function csc_num(mixed $v,string $label,int $decimal=2,bool $zero=true): string {
@@ -19,7 +75,7 @@ function csc_scope(PDO $db,array $user): array {
     return [$branch,(int)$company];
 }
 function csc_shift(PDO $db,int $id,int $branch,bool $lock=false): array {
-    $q=$db->prepare('SELECT es.id,es.employee_id,es.work_shift_id,es.started_at,es.ended_at,es.status,es.operational_day_id,od.business_date,od.status AS day_status,e.name AS cashier,e.mobile,e.employee_code,e.media_files,ws.shift_name
+    $q=$db->prepare('SELECT es.id,es.employee_id,es.work_shift_id,es.started_at,es.ended_at,'.duty_shift_end_sql('es').' AS shift_end_at,es.status,es.operational_day_id,od.business_date,od.status AS day_status,e.name AS cashier,e.mobile,e.employee_code,e.media_files,ws.shift_name
        FROM employee_shifts es JOIN operational_days od ON od.id=es.operational_day_id AND od.branch_id=?
        JOIN employees e ON e.id=es.employee_id AND e.branch_id=? JOIN work_shifts ws ON ws.id=es.work_shift_id AND ws.branch_id=?
        WHERE es.id=? LIMIT 1'.($lock?' FOR UPDATE':''));
@@ -74,6 +130,87 @@ function csc_duty_date(mixed $value): string {
     if(!$v||$v->format('Y-m-d')!==$value||$value>$today||$value<'2000-01-01')csc_bad('Duty date must be today or a valid past date.');
     return $value;
 }
+/** The selected business date must not precede the actual duty. */
+function csc_require_working_date(array $shift,string $date): void {
+    $start=max((string)$shift['business_date'],substr((string)$shift['started_at'],0,10));
+    if($date<$start)csc_bad('This duty starts on '.$start.' and does not exist on the selected Working Date '.$date.'. Choose an applicable Working Date or open Duty History.',409);
+    if((int)$shift['status']===2 && !empty($shift['ended_at']) && $date!==$shift['business_date'] && $date<substr((string)$shift['ended_at'],0,10))csc_bad('This duty was finalized on '.substr((string)$shift['ended_at'],0,10).'. Its full closing totals are not sales for '.$date.'. Select the closing date or use Duty History.',409);
+}
+/** Restricted retiming: preserve actual cash receipts, refuse all other posted dependencies. */
+function csc_retime_allowed(PDO $db,int $id): void {
+    $checks=[
+      'meter events'=>'SELECT COUNT(*) FROM gun_readings gr JOIN gun_assignments ga ON ga.id=gr.assignment_id WHERE ga.employee_shift_id=?',
+      'credit issues'=>'SELECT COUNT(*) FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id WHERE ga.employee_shift_id=?',
+      'sales'=>'SELECT COUNT(*) FROM sales WHERE employee_shift_id=?',
+      'lube sales'=>'SELECT COUNT(*) FROM lube_sales WHERE employee_shift_id=?',
+      'collections'=>'SELECT COUNT(*) FROM collections WHERE employee_shift_id=?',
+      'expenses'=>'SELECT COUNT(*) FROM expenses WHERE employee_shift_id=?',
+      'non-handover cash entries'=>'SELECT COUNT(*) FROM employee_cash_entries WHERE employee_shift_id=? AND entry_type<>2',
+      'handed-over guns'=>'SELECT COUNT(*) FROM gun_assignments WHERE employee_shift_id=? AND (status<>1 OR ended_at IS NOT NULL OR closing_meter_value IS NOT NULL)'];
+    foreach($checks as $label=>$sql){$q=$db->prepare($sql);$q->execute([$id]);if((int)$q->fetchColumn()>0)csc_bad('Duty #'.$id.' has '.$label.'. Retiming requires manual reconciliation; no records changed.',409);}
+    $saved=csc_saved($db,$id);if(!empty($saved['tender_details']))csc_bad('Duty #'.$id.' has linked tender details. Reconcile them before retiming.',409);
+    foreach($saved['adjustments'] as $a)if(($a['adjustment_kind']??'')!=='cash_handover')csc_bad('Duty #'.$id.' has non-handover adjustments. Manual reconciliation required.',409);
+}
+function csc_retime_duty(PDO $db,array $input,array $shift,int $branch,array $access,int $company): array {
+    $id=(int)$shift['id'];$currentClosing=csc_closing_row($db,$id,true);if($currentClosing&&(int)$currentClosing['status']!==1)csc_bad('Duty #'.$id.' is still finalized. Reopen it before correcting dates.',409);csc_retime_allowed($db,$id);
+    if((int)($input['employee_id']??0)!==(int)$shift['employee_id'])csc_bad('Correct the working date/time separately from changing cashier.',409);
+    $reason=trim((string)($input['reason']??''));if(mb_strlen($reason)<5||mb_strlen($reason)>255)csc_bad('Enter a correction reason (5–255 characters).');
+    $date=csc_duty_date($input['business_date']??null);$work=(int)($input['work_shift_id']??0);
+    $q=$db->prepare('SELECT shift_name,start_time,end_time FROM work_shifts WHERE branch_id=? AND id=? AND status=1 FOR UPDATE');$q->execute([$branch,$work]);$workRow=$q->fetch(PDO::FETCH_ASSOC);if(!$workRow)csc_bad('Select an active shift in your branch.');
+    $start=duty_stamp($date,$workRow['start_time']);$end=duty_period_default($date,$workRow['start_time'],$workRow['end_time']);$end=duty_period_end($date,$start,substr($end,0,10),substr($end,11,8));
+    csc_require_present($db,(int)$shift['employee_id'],$branch,$date);
+    // Check the complete old and new ranges for locked accounting days.
+    $oldEnd=substr((string)($shift['shift_end_at']??$shift['started_at']),0,10);
+    if($date!==$shift['business_date']){ $q=$db->prepare('SELECT od.business_date FROM operational_days od LEFT JOIN day_closings dc ON dc.operational_day_id=od.id AND dc.status=1 WHERE od.branch_id=? AND od.business_date>=? AND (od.status<>1 OR dc.id IS NOT NULL) ORDER BY od.business_date LIMIT 1 FOR UPDATE');$q->execute([$branch,min($date,$shift['business_date'])]);if($locked=$q->fetchColumn())csc_bad('Duty retiming affects historical stock and accounts before locked business day '.$locked.'. Reconcile and reopen affected days first.',409); }
+    csc_correct_guard($db,$branch,$shift,$oldEnd);$newShift=$shift;$newShift['business_date']=$date;csc_correct_guard($db,$branch,$newShift,substr($end,0,10));
+    // Historical timestamps may be submission timestamps. Never redate a receipt without explicit review.
+    $saved=csc_saved($db,$id);$metadata=[];
+    foreach($saved['adjustments'] as $index=>$event){if(($event['adjustment_kind']??'')==='cash_handover'){$key=(int)($event['entry_id']??0);if(!$key||isset($metadata[$key]))csc_bad('Duplicate or invalid cash handover metadata. Review duty #'.$id.'.',409);$metadata[$key]=$index;}}
+    $q=$db->prepare('SELECT * FROM employee_cash_entries WHERE employee_shift_id=? AND entry_type=2 ORDER BY id FOR UPDATE');$q->execute([$id]);
+    $receiptCorrections=[];$reviewed=$input['confirmed_handover_dates']??[];
+    if(!is_array($reviewed))csc_bad('Invalid cash handover confirmation.',422);
+    $reviewMap=[];foreach($reviewed as $r){if(!is_array($r)||empty($r['id'])||isset($reviewMap[(int)$r['id']]))csc_bad('Invalid cash handover confirmation.',422);$reviewMap[(int)$r['id']]=$r;}
+    $receiptIds=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
+        $rid=(int)$r['id'];$receiptIds[$rid]=true;$idx=$metadata[$rid]??null;$old=$idx===null?null:$saved['adjustments'][$idx];
+        $oldDate=csc_duty_date($old['transaction_date']??substr($r['recorded_at'],0,10));
+        if($oldDate>=$date&&$oldDate<=substr($end,0,10))continue;
+        $confirm=$reviewMap[$rid]??null;
+        if(($input['confirm_handover_redate']??false)!==true||!$confirm||($confirm['recorded_at']??null)!==$r['recorded_at']||($confirm['transaction_date']??null)!==$oldDate||csc_num($confirm['amount']??null,'reviewed handover amount')!==csc_num($r['amount'],'saved handover amount'))csc_bad('Cash handover #'.$rid.' (₹'.$r['amount'].', saved '.$r['recorded_at'].', working date '.$oldDate.') falls outside '.$start.' to '.$end.'. Review and confirm this receipt belongs to the corrected duty. No records changed.',409);
+        csc_correct_day($db,$branch,$oldDate);csc_correct_day($db,$branch,substr($r['recorded_at'],0,10));csc_correct_day($db,$branch,$date);
+        $receiptCorrections[]=['id'=>$rid,'before'=>$r,'old_metadata'=>$old,'index'=>$idx,'new_recorded_at'=>$start,'new_transaction_date'=>$date];unset($reviewMap[$rid]);
+    }
+    foreach($metadata as $rid=>$idx)if(!isset($receiptIds[$rid]))csc_bad('Cash handover #'.$rid.' is missing. Review duty adjustments before correcting.',409);
+    if($reviewMap)csc_bad('Cash handover confirmation is stale. Reload and review again.',409);
+    $q=$db->prepare('SELECT es.id,es.started_at,COALESCE(es.ended_at,'.duty_shift_end_sql('es').') AS period_end FROM employee_shifts es WHERE employee_id=? AND id<>? AND status<>3 AND started_at<? AND (COALESCE(es.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(es.ended_at,'.duty_shift_end_sql('es').')>?) LIMIT 1 FOR UPDATE');$q->execute([$shift['employee_id'],$id,$end,$start]);if($h=$q->fetch(PDO::FETCH_ASSOC))csc_bad('Corrected period overlaps cashier duty #'.$h['id'].' ('.$h['started_at'].' to '.($h['period_end']??'unknown').').',409);
+    $q=$db->prepare('SELECT ga.id,ga.gun_id,ga.started_at,ga.opening_meter_value,g.gun_code,g.fuel_type_id FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id AND g.branch_id=? WHERE ga.employee_shift_id=? FOR UPDATE');$q->execute([$branch,$id]);$guns=$q->fetchAll(PDO::FETCH_ASSOC);if(!$guns)csc_bad('No assigned guns found.',409);
+    $hquery=$db->prepare('SELECT ga.employee_shift_id,ga.started_at,ga.ended_at,COALESCE(ga.ended_at,'.duty_shift_end_sql('es').') AS period_end,ga.opening_meter_value,ga.closing_meter_value FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id WHERE ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 ORDER BY ga.started_at,ga.id');
+    foreach($guns as $g){
+        if($g['started_at']!==$shift['started_at'])csc_bad($g['gun_code'].': individual gun timing differs from cashier opening. Manual reconciliation required.',409);
+        if(!duty_start_rate($db,$branch,(int)$g['fuel_type_id'],$start,[]))csc_bad($g['gun_code'].': no fuel rate for corrected opening '.$start.'.',409);
+        $hquery->execute([$g['gun_id'],$id]);$prev=null;$next=null;foreach($hquery->fetchAll(PDO::FETCH_ASSOC) as $h){if(duty_period_overlap($start,$end,$h['started_at'],$h['period_end']))csc_bad($g['gun_code'].': corrected period overlaps duty #'.$h['employee_shift_id'].' ('.$h['started_at'].' to '.($h['period_end']??'unknown').').',409);if($h['period_end']!==null&&$h['period_end']<=$start)$prev=$h;if($h['started_at']>=$end&&$next===null)$next=$h;}
+        $open=(string)$g['opening_meter_value'];$min=$prev['closing_meter_value']??$prev['opening_meter_value']??null;
+        if($min!==null&&(duty_meter_compare($open,(string)$min)<0||($prev['ended_at']===$start&&$prev['closing_meter_value']!==null&&duty_meter_compare($open,(string)$min)!==0)))csc_bad($g['gun_code'].': existing opening '.$open.' conflicts with previous duty meter '.$min.'.',409);
+        if($next&&$next['opening_meter_value']!==null&&duty_meter_compare($open,(string)$next['opening_meter_value'])>0)csc_bad($g['gun_code'].': existing opening '.$open.' exceeds next duty opening '.$next['opening_meter_value'].'.',409);
+    }
+    $dayId=csc_adjustment_day_id($db,$branch,$date);
+    $q=$db->prepare('UPDATE employee_shifts SET operational_day_id=?,work_shift_id=?,started_at=? WHERE id=? AND status=1 AND ended_at IS NULL');$q->execute([$dayId,$work,$start,$id]);
+    $q=$db->prepare('UPDATE gun_assignments SET started_at=? WHERE employee_shift_id=? AND status=1 AND ended_at IS NULL');$q->execute([$start,$id]);
+    // Operational anchor only; preserve the original submission timestamp in metadata and audit.
+    foreach($receiptCorrections as $fix){
+        $rid=$fix['id'];$before=$fix['before'];$idx=$fix['index'];
+        $db->prepare('UPDATE employee_cash_entries SET recorded_at=? WHERE id=? AND employee_shift_id=? AND entry_type=2')->execute([$start,$rid,$id]);
+        $event=$fix['old_metadata']??['adjustment_kind'=>'cash_handover','entry_id'=>$rid,'amount'=>$before['amount'],'created_at'=>$before['recorded_at']];
+        $event['legacy_recorded_at']=$event['legacy_recorded_at']??$before['recorded_at'];$event['transaction_date']=$date;$event['updated_by']=(int)$access['user']['id'];$event['updated_at']=duty_now();
+        if($idx===null)$saved['adjustments'][]=$event;else $saved['adjustments'][$idx]=$event;
+    }
+    // Keep receipt amounts, denominations and draft readings. Recompute totals on finalization.
+    $saved['closing_date']=substr($end,0,10);$saved['closing_time']=substr($end,11,8);csc_store_draft($db,$id,$saved,(int)$access['user']['id']);
+    // A date/financial correction must never commit without an audit record.
+    $audit=$db->prepare('INSERT INTO audit_logs(company_id,branch_id,user_id,menu_id,action_id,record_id,old_data,new_data,ip_address) VALUES(?,?,?,?,?,?,?,?,?)');
+    $audit->execute([$company,$branch,(int)$access['user']['id'],(int)$access['menu']['id'],ACTION_UPDATE,$id,json_encode(['shift'=>$shift,'receipts'=>array_map(static fn($r)=>['receipt'=>$r['before'],'metadata'=>$r['old_metadata']],$receiptCorrections)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),json_encode(['operation'=>'retime_duty','shift_id'=>$id,'after'=>['business_date'=>$date,'started_at'=>$start,'shift_end_at'=>$end,'work_shift_id'=>$work],'reason'=>$reason,'entered_at'=>duty_now(),'receipts_preserved'=>true,'confirmed_receipt_date_corrections'=>array_map(static fn($r)=>['id'=>$r['id'],'new_recorded_at'=>$r['new_recorded_at'],'new_transaction_date'=>$r['new_transaction_date']],$receiptCorrections)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),request_ip()]);
+    return ['unchanged'=>false,'new_working_date'=>$date];
+}
 function csc_change_duty_details(PDO $db,array $input,array $shift,int $branch,array $access,int $company): array {
     $id=(int)$shift['id'];
     $employee=filter_var($input['employee_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -87,6 +224,8 @@ function csc_change_duty_details(PDO $db,array $input,array $shift,int $branch,a
     $changeWork=(int)$work!==(int)$shift['work_shift_id'];
     $changeDate=$date!==(string)$shift['business_date'];
     if(!$changeEmployee&&!$changeWork&&!$changeDate)return ['unchanged'=>true];
+    if(!$changeEmployee && ($changeDate||$changeWork))return csc_retime_duty($db,$input,$shift,$branch,$access,$company);
+    if($changeEmployee && ($changeDate||$changeWork))csc_bad('Change cashier separately from working date or shift, then review the duty again.',409);
 
     $q=$db->prepare('SELECT id,name FROM employees WHERE id=? AND branch_id=? AND status=1 LIMIT 1 FOR UPDATE');
     $q->execute([(int)$employee,$branch]);
@@ -100,6 +239,7 @@ function csc_change_duty_details(PDO $db,array $input,array $shift,int $branch,a
     $oldStart=new DateTimeImmutable((string)$shift['started_at']);
     $delta=(int)(new DateTimeImmutable((string)$shift['business_date']))->diff(new DateTimeImmutable($date))->format('%r%a');
     $targetStart=$oldStart->modify(($delta>=0?'+':'').$delta.' days')->format('Y-m-d H:i:s');
+    $targetEnd=$shift['shift_end_at']===null?null:(new DateTimeImmutable($shift['shift_end_at']))->modify(($delta>=0?'+':'').$delta.' days')->format('Y-m-d H:i:s');
     $now=(new DateTimeImmutable('now',new DateTimeZone((string)env_value('APP_TIMEZONE','Asia/Kolkata'))))->format('Y-m-d H:i:s');
     $dayId=(int)$shift['operational_day_id'];
     $resetDraft=false;
@@ -115,9 +255,9 @@ function csc_change_duty_details(PDO $db,array $input,array $shift,int $branch,a
         }
         if($targetStart>$now)csc_bad('Updated duty start would be in the future.',409);
         csc_require_present($db,(int)$employee,$branch,$date);
-        // The selected employee must not be working any other duty between this start and now.
-        $q=$db->prepare('SELECT COUNT(*) FROM employee_shifts WHERE employee_id=? AND id<>? AND started_at<=? AND (ended_at IS NULL OR ended_at>?)');
-        $q->execute([(int)$employee,$id,$now,$targetStart]);
+        // The selected employee must not have another overlapping operational duty.
+        $q=$db->prepare('SELECT COUNT(*) FROM employee_shifts es WHERE employee_id=? AND id<>? AND status<>3 AND started_at<? AND (COALESCE(es.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(es.ended_at,'.duty_shift_end_sql('es').')>?)');
+        $q->execute([(int)$employee,$id,$targetEnd??'9999-12-31 23:59:59',$targetStart]);
         if((int)$q->fetchColumn()>0)csc_bad('Selected employee has another overlapping duty.',409);
     }
 
@@ -129,17 +269,18 @@ function csc_change_duty_details(PDO $db,array $input,array $shift,int $branch,a
         $q=$db->prepare('SELECT id,gun_id,started_at FROM gun_assignments WHERE employee_shift_id=? FOR UPDATE');
         $q->execute([$id]);
         $gunRows=$q->fetchAll(PDO::FETCH_ASSOC);
-        $conflict=$db->prepare('SELECT 1 FROM gun_assignments WHERE gun_id=? AND employee_shift_id<>? AND started_at<=? AND (ended_at IS NULL OR ended_at>?) LIMIT 1');
-        $mapping=$db->prepare('SELECT 1 FROM fuel_gun_tank_mapping WHERE gun_id=? AND started_at<=? AND (ended_at IS NULL OR ended_at>?) LIMIT 1');
-        $pricing=$db->prepare('SELECT 1 FROM fuel_guns g JOIN fuel_prices fp ON fp.fuel_type_id=g.fuel_type_id AND fp.branch_id=? AND fp.effective_at<=? WHERE g.id=? AND g.branch_id=? LIMIT 1');
+        $conflict=$db->prepare('SELECT 1 FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id WHERE ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 AND ga.started_at<? AND (COALESCE(ga.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(ga.ended_at,'.duty_shift_end_sql('es').')>?) LIMIT 1');
+        // Use active master mapping, not its creation date, for duty-date edits.
+        $mapping=$db->prepare('SELECT m.id,t.id AS valid_tank_id FROM fuel_gun_tank_mapping m JOIN fuel_guns g ON g.id=m.gun_id AND g.branch_id=? AND g.status=1 LEFT JOIN fuel_tanks t ON t.id=m.tank_id AND t.branch_id=g.branch_id AND t.fuel_type_id=g.fuel_type_id AND t.status=1 WHERE m.gun_id=? AND m.ended_at IS NULL');
+        $pricing=$db->prepare('SELECT 1 FROM fuel_guns g JOIN fuel_prices fp ON fp.fuel_type_id=g.fuel_type_id AND fp.branch_id=? AND fp.effective_at<DATE_ADD(?, INTERVAL 1 DAY) AND fp.rate>0 WHERE g.id=? AND g.branch_id=? LIMIT 1');
         foreach($gunRows as $gun){
             $gunStart=(new DateTimeImmutable((string)$gun['started_at']))->modify(($delta>=0?'+':'').$delta.' days')->format('Y-m-d H:i:s');
             if($gunStart>$now)csc_bad('Changed date would put a gun assignment in the future.',409);
-            $conflict->execute([(int)$gun['gun_id'],$id,$now,$gunStart]);
+            $conflict->execute([(int)$gun['gun_id'],$id,$targetEnd??'9999-12-31 23:59:59',$gunStart]);
             if($conflict->fetchColumn())csc_bad('Changed date overlaps a different employee assignment for a gun.',409);
-            $mapping->execute([(int)$gun['gun_id'],$gunStart,$gunStart]);
-            if(!$mapping->fetchColumn())csc_bad('Gun has no tank mapping on the selected date.',409);
-            $pricing->execute([$branch,$gunStart,(int)$gun['gun_id'],$branch]);
+            $mapping->execute([$branch,(int)$gun['gun_id']]);$currentMaps=$mapping->fetchAll(PDO::FETCH_ASSOC);
+            if(count($currentMaps)!==1 || $currentMaps[0]['valid_tank_id']===null)csc_bad('Each assigned gun must have exactly one active tank mapping with matching fuel type in this branch.',409);
+            $pricing->execute([$branch,substr($gunStart,0,10),(int)$gun['gun_id'],$branch]);
             if(!$pricing->fetchColumn())csc_bad('Fuel prices were not configured for the selected duty date.',409);
         }
         if(!$day){
@@ -182,22 +323,36 @@ function csc_change_duty(PDO $db,array $input,array $shift,int $branch,array $ac
     }
     return csc_change_duty_details($db,$combined,$shift,$branch,$access,$company);
 }
-function csc_guns(PDO $db,int $shiftId,int $branch): array {
+function csc_guns(PDO $db,int $shiftId,int $branch,?string $end=null): array {
     $q=$db->prepare('SELECT ga.id,ga.gun_id,ga.opening_meter_value,ga.closing_meter_value,ga.status,ga.ended_at,ga.started_at,g.gun_code,ft.name AS fuel_name,ft.id AS fuel_type_id
        FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id AND g.branch_id=? JOIN fuel_types ft ON ft.id=g.fuel_type_id
        WHERE ga.employee_shift_id=? ORDER BY g.gun_code,ga.id');
     $q->execute([$branch,$shiftId]);$out=[];
     $events=$db->prepare('SELECT gr.meter_value,gr.read_at,gr.fuel_price_id,fp.rate FROM gun_readings gr LEFT JOIN fuel_prices fp ON fp.id=gr.fuel_price_id AND fp.branch_id=? WHERE gr.assignment_id=? AND gr.reading_type=4 ORDER BY gr.read_at,gr.id');
-    $price=$db->prepare('SELECT rate FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at<=? ORDER BY effective_at DESC,id DESC LIMIT 1');
     $resetStmt=$db->prepare('SELECT COUNT(*) FROM gun_readings WHERE assignment_id=? AND reading_type=6');
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
        $resetStmt->execute([(int)$r['id']]);$hasReset=(int)$resetStmt->fetchColumn()>0;
        $events->execute([$branch,(int)$r['id']]);$changes=$events->fetchAll(PDO::FETCH_ASSOC);
-       $price->execute([$branch,(int)$r['fuel_type_id'],(string)$r['started_at']]);$startRate=$price->fetchColumn();
+       $initial=duty_start_rate($db,$branch,(int)$r['fuel_type_id'],(string)$r['started_at'],$changes);
+       $startRate=$initial && (float)$initial['rate']>0?(float)$initial['rate']:null;
+       if($end!==null){
+           if($end<=(string)$r['started_at'])csc_bad($r['gun_code'].': closing cannot be before assignment.',409);
+           foreach($changes as $event)if($event['read_at']>$end)csc_bad($r['gun_code'].': a recorded rate-change reading is after the selected closing time. Review the duty history.',409);
+           if(!$initial || $startRate===null)csc_bad($r['gun_code'].': no fuel rate is configured for its duty date.',409);
+           // A delayed entry cannot silently price all litres at one rate if a historical change was missed.
+           $history=$db->prepare('SELECT id,rate,effective_at FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at>? AND effective_at<=? ORDER BY effective_at,id');
+           $history->execute([$branch,(int)$r['fuel_type_id'],$initial['effective_at'],$end]);
+           $eventIds=array_map(static fn($e)=>(int)$e['fuel_price_id'],$changes);$previousRate=$startRate;
+           foreach($history->fetchAll(PDO::FETCH_ASSOC) as $rateRow){
+               $newRate=(float)$rateRow['rate'];
+               if(abs($newRate-$previousRate)>0.000001 && !in_array((int)$rateRow['id'],$eventIds,true))csc_bad($r['gun_code'].': missing meter reading for historical fuel rate change on '.$rateRow['effective_at'].'. Reconcile the rate-change reading before closing.',409);
+               $previousRate=$newRate;
+           }
+       }
        $out[]=['assignment_id'=>(int)$r['id'],'gun_ref'=>encryptReference('fuel-gun',(int)$r['gun_id']),
            'name'=>$r['gun_code'],'fuel'=>$r['fuel_name'],'fuel_type_id'=>(int)$r['fuel_type_id'],'opening'=>(string)$r['opening_meter_value'],
            'closing'=>$r['closing_meter_value'],'has_reset'=>$hasReset,'active'=>((int)$r['status']===1 && $r['ended_at']===null),
-           'starting_rate'=>$startRate===false?null:(float)$startRate,
+           'starting_rate'=>$startRate,
            'changes'=>array_map(static fn($c)=>['meter'=>(float)$c['meter_value'],'rate'=>$c['rate']===null?null:(float)$c['rate']],$changes)];
     }
     return $out;
@@ -215,7 +370,8 @@ function csc_saved(PDO $db,int $shift): array {
       'tenders'=>is_array($data['tenders']??null)?$data['tenders']:[],
       'adjustments'=>is_array($data['adjustments']??null)?$data['adjustments']:[],
       'tender_details'=>is_array($data['tender_details']??null)?$data['tender_details']:[],
-      'notes'=>(string)($data['notes']??$row['notes']??'')];
+      'notes'=>(string)($data['notes']??$row['notes']??''),
+      'closing_date'=>$data['closing_date']??null,'closing_time'=>$data['closing_time']??null];
 }
 function csc_store_draft(PDO $db,int $shift,array $data,int $actor): void {
     $q=$db->prepare('INSERT INTO cashier_shift_closings(shift_id,status,closing_json,updated_by) VALUES(?,1,?,?) ON DUPLICATE KEY UPDATE closing_json=IF(status=1,VALUES(closing_json),closing_json),updated_by=IF(status=1,VALUES(updated_by),updated_by)');
@@ -285,43 +441,35 @@ function csc_inputs(mixed $readings,mixed $tenders,mixed $notes,array $guns,arra
         if(!is_array($value))csc_bad('Invalid meter details.');
         $closing=($value['closing']??'')==='?'?'':$value['closing']??'';
         $test=csc_num($value['testing']??'0','testing litres',3);
-        $res[$id]=['closing'=>$closing===''?'':csc_num($closing,'closing meter',3),'testing'=>$test];
+        $allocation=$value['testing_allocations']??[];if(!is_array($allocation)||count($allocation)>500)csc_bad('Invalid testing allocations.');
+        $clean=[];foreach($allocation as $key=>$qty){if(!is_string($key)||!preg_match('/^[0-9]{1,17}:[0-9]{1,17}$/D',$key))csc_bad('Invalid testing interval.');$clean[$key]=csc_num($qty,'rate-period testing litres',3);}
+        $res[$id]=['closing'=>$closing===''?'':csc_num($closing,'closing meter',3),'testing'=>$test,'testing_allocations'=>$clean];
     }
     $byMethod=array_column($methods,null,'id');$pay=[];
     foreach($tenders as $k=>$v){$id=filter_var($k,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);if(!$id||!isset($byMethod[$id]))csc_bad('Invalid payment method.');$pay[$id]=csc_num($v,'declared payment amount');}
     $text=trim((string)$notes);if(mb_strlen($text)>1000)csc_bad('Notes are too long.');
     return [$res,$pay,$text];
 }
+/** Testing volumes are stored against exact meter intervals in existing closing JSON. */
+
 /** Calculate meter-based fuel revenue by rate segment. Never assign an unverified rate silently. */
 function csc_fuel(array $guns,array $readings,bool $strict): array {
     $lines=[];$total=0;$litres=0;$errors=[];
     foreach($guns as $g){$id=$g['assignment_id'];$row=$readings[$id]??null;
         $open=(float)$g['opening'];$end=$row&&$row['closing']!==''?(float)$row['closing']:(float)($g['closing']??$open);
-        $test=$row?(float)$row['testing']:0.;$label=$g['name'];$amount=0.;$warning='';
+        $test=$row?(float)$row['testing']:0.;$label=$g['name'];$amount=0.;$warning='';$allocation=[];
         if(!empty($g['has_reset']))$warning=$label.': a meter reset needs manual reconciliation.';
         elseif($strict&&(!$row||$row['closing']===''))$warning=$label.': enter the closing reading.';
         elseif($end+0.00001<$open)$warning=$label.': closing must not be below opening.';
         elseif($test>$end-$open+0.00001)$warning=$label.': testing exceeds meter movement.';
         else {
-            $prev=$open;$rate=$g['starting_rate'];$missing=false;
-            foreach($g['changes'] as $evt){$meter=(float)$evt['meter'];
-                if($meter<$open-0.00001||$meter>$end+0.00001)continue;
-                if($meter<$prev-0.00001){$missing=true;break;}
-                if($meter>$prev+0.00001){if($rate===null){$missing=true;break;}$amount+=($meter-$prev)*$rate;}
-                $prev=$meter;$rate=$evt['rate'];
-            }
-            if(!$missing&&$end>$prev+0.00001){if($rate===null)$missing=true;else $amount+=($end-$prev)*$rate;}
-            // Testing is non-sold metered quantity, deducted at last effective rate.
-            // A shift with rate changes + testing is flagged for manual confirmation.
-            if($test>0 && $rate!==null)$amount-=$test*$rate;
-            elseif($test>0)$missing=true;
-            if($missing)$warning=$label.': no verifiable fuel price for part of this duty.';
-            if($test>0&&count($g['changes'])>0)$warning=$label.': testing allocation across changed rates needs review.';
+            try{$calc=erp_calc_fuel_segments($open,$end,$g['starting_rate'],$g['changes'],$test,$row['testing_allocations']??[]);$amount=$calc['amount'];$allocation=$calc['allocation'];}
+            catch(RuntimeException $e){$warning=$label.': '.$e->getMessage();}
         }
         if($warning!=='')$errors[]=$warning;
-        $net=max(0.,$end-$open-$test);$amount=max(0.,round($amount,2));
+        $net=erp_calc_meter_net($open,$end,$test);$amount=max(0.,round($amount,2));
         $lines[]=['assignment_id'=>$id,'name'=>$label,'fuel'=>$g['fuel'],'opening'=>$open,'closing'=>$end,'testing'=>$test,'litres'=>$net,
-                  'amount'=>$warning===''?$amount:null,'warning'=>$warning];
+                  'amount'=>$warning===''?$amount:null,'warning'=>$warning,'testing_allocations'=>$allocation];
         $litres+=$net;if($warning==='')$total+=$amount;
     }
     return ['rows'=>$lines,'total'=>round($total,2),'litres'=>round($litres,3),'errors'=>$errors];
@@ -329,70 +477,108 @@ function csc_fuel(array $guns,array $readings,bool $strict): array {
 function csc_finances(PDO $db,array $shift,array $guns): array {
     $id=(int)$shift['id'];$branch=(int)$shift['branch_id'];
     $saved=csc_saved($db,$id);$events=$saved['adjustments'];
-    $adjust=[];$sums=['office_given'=>0.,'cashier_expense'=>0.,'advance_returned'=>0.];$cashHandovers=0.;
+    $adjust=[];$sums=['office_given'=>0.,'cashier_expense'=>0.,'advance_returned'=>0.];$seenCash=[];$seenAdjustment=[];
     $methodQuery=$db->prepare('SELECT method_name FROM payment_methods WHERE id=?');
-    $checkExpense=$db->prepare('SELECT amount FROM expenses WHERE id=? AND branch_id=? AND employee_shift_id=? AND status=1');
-    $checkCash=$db->prepare('SELECT amount FROM employee_cash_entries WHERE id=? AND employee_shift_id=? AND entry_type=?');
+    $checkExpense=$db->prepare('SELECT amount,expense_date FROM expenses WHERE id=? AND branch_id=? AND employee_shift_id=? AND status=1');
+    $checkCash=$db->prepare('SELECT amount,recorded_at FROM employee_cash_entries WHERE id=? AND employee_shift_id=? AND entry_type=?');
     foreach($events as $event){
         if(!is_array($event))continue;
         $kind=(string)($event['adjustment_kind']??'');$entryId=(int)($event['entry_id']??0);
-        if($kind==='cashier_expense'){$checkExpense->execute([$entryId,$branch,$id]);$amount=$checkExpense->fetchColumn();}
+        if($kind==='cashier_expense'){$checkExpense->execute([$entryId,$branch,$id]);$record=$checkExpense->fetch(PDO::FETCH_ASSOC);}
         elseif(in_array($kind,['office_given','advance_returned','cash_handover'],true)){
             $entryType=['office_given'=>6,'advance_returned'=>7,'cash_handover'=>2][$kind];
-            $checkCash->execute([$entryId,$id,$entryType]);$amount=$checkCash->fetchColumn();
+            $checkCash->execute([$entryId,$id,$entryType]);$record=$checkCash->fetch(PDO::FETCH_ASSOC);
         }else continue;
-        if($amount===false)continue;
+        if(!$record)continue;$amount=$record['amount'];
+        $key=$kind.':'.$entryId;if(isset($seenAdjustment[$key]))continue;$seenAdjustment[$key]=true;
         $amount=(float)$amount;
         if(isset($sums[$kind]))$sums[$kind]+=$amount;
-        if($kind==='cash_handover')$cashHandovers+=$amount;
+        if($kind==='cash_handover'){if(isset($seenCash[$entryId]))continue;$seenCash[$entryId]=true;}
         $methodName='';if(!empty($event['payment_method_id'])){$methodQuery->execute([(int)$event['payment_method_id']]);$methodName=(string)$methodQuery->fetchColumn();}
-        $adjust[]=['id'=>$entryId,'adjustment_kind'=>$kind,'amount'=>$amount,'reference_no'=>$event['reference_no']??null,'notes'=>$event['notes']??null,'method_name'=>$methodName,'created_at'=>$event['created_at']??'', 'transaction_date'=>$event['transaction_date']??null, 'expense_type'=>$event['expense_type']??null, 'recorded_by'=>$event['created_by']??null];
+        $adjust[]=['id'=>$entryId,'adjustment_kind'=>$kind,'amount'=>$amount,'reference_no'=>$event['reference_no']??null,'notes'=>$event['notes']??null,'method_name'=>$methodName,'created_at'=>$event['created_at']??'', 'transaction_date'=>!empty($event['transaction_date'])?$event['transaction_date']:substr((string)($record['expense_date']??$record['recorded_at']),0,10), 'operational_stamp'=>(string)($record['expense_date']??$record['recorded_at']), 'expense_type'=>$event['expense_type']??null, 'recorded_by'=>$event['created_by']??null];
     }
+    // Include legacy cash receipts even if their original draft metadata is missing.
+    $q=$db->prepare('SELECT id,amount,recorded_at,denominations_json FROM employee_cash_entries WHERE employee_shift_id=? AND entry_type=2 ORDER BY id');
+    $q->execute([$id]);
+    $cashDenoms=[]; $denomTotals=[]; $counted=0.;
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $receipt){
+        $counts=json_decode((string)$receipt['denominations_json'],true); $cashDenoms[(int)$receipt['id']]=is_array($counts)?$counts:null;
+        if($counts){$counted+=(float)$receipt['amount'];foreach($counts as $value=>$count)$denomTotals[$value]=($denomTotals[$value]??0)+(int)$count;}
+        if(isset($seenCash[(int)$receipt['id']]))continue;
+        $adjust[]=['id'=>(int)$receipt['id'],'adjustment_kind'=>'cash_handover','amount'=>(float)$receipt['amount'],
+            'reference_no'=>null,'notes'=>null,'method_name'=>'Cash','created_at'=>$receipt['recorded_at'],
+            'transaction_date'=>substr((string)$receipt['recorded_at'],0,10),'operational_stamp'=>$receipt['recorded_at'],'expense_type'=>null,'recorded_by'=>null];
+    }
+    foreach($adjust as &$item){if($item['adjustment_kind']==='cash_handover')$item['denominations']=$cashDenoms[$item['id']]??null;}unset($item);
     $q=$db->prepare('SELECT COALESCE(SUM(ROUND(ii.quantity*ii.rate,2)),0) AS value,COALESCE(SUM(ii.quantity),0) AS qty FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id WHERE ga.employee_shift_id=? AND ii.status=1');
     $q->execute([$id]);$credit=$q->fetch(PDO::FETCH_ASSOC);
-    $q=$db->prepare('SELECT ii.issue_no,ii.quantity,ii.rate,ROUND(ii.quantity*ii.rate,2) AS amount,ii.issued_at,g.gun_code FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id JOIN fuel_guns g ON g.id=ga.gun_id WHERE ga.employee_shift_id=? AND ii.status=1 ORDER BY ii.id');
+    $q=$db->prepare('SELECT ii.id,ii.issue_no,ii.quantity,ii.rate,ROUND(ii.quantity*ii.rate,2) AS amount,ii.issued_at,g.gun_code,ig.name AS customer_name,ic.name AS beneficiary_name,ft.name AS product,ii.vehicle_no,ii.driver_name,COALESCE((SELECT SUM(c.amount) FROM collections c WHERE c.indent_issue_id=ii.id AND c.status=1),0) AS cash_given FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id JOIN fuel_guns g ON g.id=ga.gun_id JOIN fuel_types ft ON ft.id=g.fuel_type_id JOIN indent_customers ic ON ic.id=ii.indent_customer_id JOIN indent_groups ig ON ig.id=ic.indent_group_id WHERE ga.employee_shift_id=? AND ii.status=1 ORDER BY ii.id');
     $q->execute([$id]);$creditIssues=$q->fetchAll(PDO::FETCH_ASSOC);
     $q=$db->prepare('SELECT COALESCE(SUM(grand_total),0) FROM lube_sales WHERE branch_id=? AND employee_shift_id=?');
     $q->execute([$branch,$id]);$lube=(float)$q->fetchColumn();
     $q=$db->prepare('SELECT COALESCE(SUM(amount),0) FROM collections WHERE branch_id=? AND employee_shift_id=? AND status=1');
     $q->execute([$branch,$id]);$collections=(float)$q->fetchColumn();
-    $q=$db->prepare('SELECT p.name AS product_name,s.sale_ref,sl.sold_qty,sl.selling_rate,sl.line_total,sl.payment_mode FROM lube_sales s JOIN lube_sale_lines sl ON sl.sale_id=s.id JOIN lube_products p ON p.id=sl.product_id WHERE s.branch_id=? AND s.employee_shift_id=? ORDER BY s.id,sl.id');
+    $q=$db->prepare('SELECT sl.id,s.id AS sale_id,p.name AS product_name,s.sale_ref,sl.sold_qty,sl.selling_rate,sl.line_total,sl.payment_mode FROM lube_sales s JOIN lube_sale_lines sl ON sl.sale_id=s.id JOIN lube_products p ON p.id=sl.product_id WHERE s.branch_id=? AND s.employee_shift_id=? ORDER BY s.id,sl.id');
     $q->execute([$branch,$id]);$lubeLines=$q->fetchAll(PDO::FETCH_ASSOC);
     $q=$db->prepare("SELECT 'lube_sale' AS source_kind,id AS source_id,sale_ref AS ref,grand_total AS amount FROM lube_sales WHERE branch_id=? AND employee_shift_id=?");
     $q->execute([$branch,$id]);$sources=$q->fetchAll(PDO::FETCH_ASSOC);
     $q=$db->prepare("SELECT 'collection' AS source_kind,id AS source_id,receipt_no AS ref,amount FROM collections WHERE branch_id=? AND employee_shift_id=? AND status=1");
     $q->execute([$branch,$id]);$sources=array_merge($sources,$q->fetchAll(PDO::FETCH_ASSOC));
     return ['credit_issued'=>round((float)$credit['value'],2),'credit_litres'=>round((float)$credit['qty'],3),
-        'lube_sales'=>round($lube,2),'credit_collections'=>round($collections,2),'cash_handovers'=>round($cashHandovers,2),
-        'adjustments'=>$adjust,'adjustment_sums'=>$sums,'sources'=>$sources,'credit_issues'=>$creditIssues,'lube_lines'=>$lubeLines];
+        'lube_sales'=>round($lube,2),'credit_collections'=>round($collections,2),'cash_handovers'=>csc_cash_received($db,$id),
+        'cash_denominations'=>$denomTotals,'cash_counted'=>round($counted,2),'adjustments'=>$adjust,'adjustment_sums'=>$sums,'sources'=>$sources,'credit_issues'=>$creditIssues,'lube_lines'=>$lubeLines];
 }
 
-function csc_detail(PDO $db,array $shift,int $branch,int $company,array $methods): array {
-    $shift['branch_id']=$branch;$id=(int)$shift['id'];$guns=csc_guns($db,$id,$branch);$saved=csc_saved($db,$id);
+/** Saved cash receipts are the authoritative Cash tender for open duties. */
+function csc_cash_received(PDO $db,int $shift): float {
+    $q=$db->prepare('SELECT COALESCE(SUM(amount),0) FROM employee_cash_entries WHERE employee_shift_id=? AND entry_type=2');
+    $q->execute([$shift]);return round((float)$q->fetchColumn(),2);
+}
+function csc_cash_tenders(array $tenders,array $methods,float $received): array {
+    $cashIds=[];
+    foreach($methods as $method){
+        if(strtoupper((string)$method['code'])!=='CASH')continue;
+        $cashIds[]=(int)$method['id'];
+    }
+    if(!$cashIds){
+        if($received>0)csc_bad('Cash payment method is not configured.',409);
+        return $tenders;
+    }
+    // Ignore old/manual Cash tender values. Count receipts exactly once.
+    $amount=csc_num(number_format($received,2,'.',''),'cash received');
+    foreach($cashIds as $index=>$key)$tenders[$key]=$index===0?$amount:'0.00';
+    return $tenders;
+}
+function csc_detail(PDO $db,array $shift,int $branch,int $company,array $methods,?string $workingDate=null): array {
+    $shift['branch_id']=$branch;$id=(int)$shift['id'];
+    // A finalized duty is a historical snapshot, not a daily sales estimate.
+    $end=null; // A detail request is not a closing: exact price/period validation is done on preview and finalization.
+    $guns=csc_guns($db,$id,$branch,$end);$saved=csc_saved($db,$id);
     $q=$db->prepare('SELECT id,name,staff_type FROM employees WHERE branch_id=? AND status=1 AND id<>? AND staff_type IN (1,2,3) ORDER BY name,id');
     $q->execute([$branch,(int)$shift['employee_id']]);$recipients=$q->fetchAll(PDO::FETCH_ASSOC);
     $financial=csc_finances($db,$shift,$guns);$fuel=csc_fuel($guns,$saved['readings'],false);
-    $expected=round($fuel['total']-$financial['credit_issued']+$financial['lube_sales']+$financial['credit_collections']+
-        $financial['adjustment_sums']['office_given']-$financial['adjustment_sums']['cashier_expense']-$financial['adjustment_sums']['advance_returned'],2);
+    if((int)$shift['status']===1)$saved['tenders']=csc_cash_tenders($saved['tenders'],$methods,$financial['cash_handovers']);
+    $expected=erp_calc_cashier_expected((float)$fuel['total'],$financial);
     $declared=0.;foreach($saved['tenders'] as $v)$declared+=(float)$v;
     $closed=csc_closing_row($db,$id);
     if($closed && (int)$closed['status']!==2)$closed=null;
+    if($closed){$frozen=json_decode((string)$closed['closing_json'],true)['summary']??null;if(is_array($frozen)&&isset($frozen['fuel'],$frozen['financial'])){$fuel=$frozen['fuel'];$financial=$frozen['financial'];$expected=(float)$closed['expected_amount'];$declared=(float)$closed['declared_amount'];}}
     $expQ=$db->prepare("SELECT setting_value FROM app_settings WHERE branch_id=? AND setting_key='office_expense_types_v1' LIMIT 1");
     $expQ->execute([$branch]);$expJson=$expQ->fetchColumn();$expObj=is_string($expJson)?json_decode($expJson,true):null;
     $expenseTypes=is_array($expObj)&&is_array($expObj['types']??null)?$expObj['types']:[];
     $optEmployee=$db->prepare('SELECT e.id,e.name,e.mobile,EXISTS(SELECT 1 FROM employee_attendance a WHERE a.employee_id=e.id AND a.branch_id=e.branch_id AND a.record_kind=2 AND a.attendance_status=1 AND a.attendance_date=?) AS present_today FROM employees e WHERE e.branch_id=? AND e.status=1 ORDER BY e.name,e.id');
     $optEmployee->execute([$shift['business_date'],$branch]);$employeeOptions=$optEmployee->fetchAll(PDO::FETCH_ASSOC);
-    $optWork=$db->prepare('SELECT id,shift_name FROM work_shifts WHERE branch_id=? AND status=1 ORDER BY id');$optWork->execute([$branch]);$workOptions=$optWork->fetchAll(PDO::FETCH_ASSOC);
+    $optWork=$db->prepare('SELECT id,shift_name,start_time,end_time FROM work_shifts WHERE branch_id=? AND status=1 ORDER BY id');$optWork->execute([$branch]);$workOptions=$optWork->fetchAll(PDO::FETCH_ASSOC);
     $walletQ=$db->prepare('SELECT id,wallet_name AS name,provider_name FROM wallet_accounts WHERE branch_id=? AND status=1 ORDER BY wallet_name,id');
     $walletQ->execute([$branch]);$walletAccounts=$walletQ->fetchAll(PDO::FETCH_ASSOC);
     $edcQ=$db->prepare('SELECT id,machine_name AS name,provider_name,terminal_id FROM swiping_machines WHERE branch_id=? AND status=1 ORDER BY machine_name,id');
     $edcQ->execute([$branch]);$edcMachines=$edcQ->fetchAll(PDO::FETCH_ASSOC);
-    return ['wallet_accounts'=>$walletAccounts,'edc_machines'=>$edcMachines,'expense_types'=>$expenseTypes,'shift'=>['ref'=>encryptReference('employee-shift',$id),'name'=>$shift['cashier'],'mobile'=>$shift['mobile'],'code'=>$shift['employee_code'],
-        'shift_name'=>$shift['shift_name'],'work_shift_id'=>(int)$shift['work_shift_id'],'date'=>$shift['business_date'],'started_at'=>$shift['started_at'],'ended_at'=>$shift['ended_at'],
-        'status'=>(int)$shift['status'],'employee_id'=>(int)$shift['employee_id'],
+    return ['wallet_accounts'=>$walletAccounts,'edc_machines'=>$edcMachines,'expense_types'=>$expenseTypes,'shift'=>['id'=>$id,'ref'=>encryptReference('employee-shift',$id),'name'=>$shift['cashier'],'mobile'=>$shift['mobile'],'code'=>$shift['employee_code'],
+        'shift_name'=>$shift['shift_name'],'work_shift_id'=>(int)$shift['work_shift_id'],'date'=>$shift['business_date'],'started_at'=>$shift['started_at'],'ended_at'=>$shift['ended_at'],'shift_end_at'=>$shift['shift_end_at'],
+        'today'=>substr(duty_now(),0,10),'status'=>(int)$shift['status'],'employee_id'=>(int)$shift['employee_id'],
         'avatar'=>csc_avatar($shift['media_files']??null)],
         'edit_options'=>['cashiers'=>$employeeOptions,'shifts'=>$workOptions],'guns'=>$guns,'saved'=>$saved,'fuel'=>$fuel,'finances'=>$financial,'methods'=>$methods,'handover_recipients'=>$recipients,
-        'expected'=>round($expected,2),'declared'=>round($declared,2),'difference'=>round($declared-$expected,2),
+        'expected'=>round($expected,2),'declared'=>round($declared,2),'difference'=>erp_calc_cashier_difference($declared,$expected),
         'closed'=>$closed?:null];
 }
 function csc_methods(PDO $db,int $company): array {
@@ -402,29 +588,232 @@ function csc_methods(PDO $db,int $company): array {
 function csc_audit(array $access,int $branch,int $company,int $action,array $detail): void {
     audit_log((int)$access['user']['id'],$action,['branch_id'=>$branch,'company_id'=>$company,'menu_id'=>(int)$access['menu']['id'],'new_data'=>$detail]);
 }
+function csc_correct_day(PDO $db,int $branch,string $date): void {
+    $q=$db->prepare('SELECT od.id FROM operational_days od LEFT JOIN day_closings dc ON dc.operational_day_id=od.id AND dc.status=1 WHERE od.branch_id=? AND od.business_date=? AND (od.status<>1 OR dc.id IS NOT NULL) LIMIT 1 FOR UPDATE');
+    $q->execute([$branch,$date]);if($q->fetchColumn())csc_bad('The transaction belongs to a locked business day. Reopen it before correction.',409);
+}
+function csc_correct_guard(PDO $db,int $branch,array $shift,string $workingDate): void {
+    $q=$db->prepare('SELECT od.id FROM operational_days od LEFT JOIN day_closings dc ON dc.operational_day_id=od.id AND dc.status=1 WHERE od.branch_id=? AND od.business_date BETWEEN ? AND ? AND (od.status<>1 OR dc.id IS NOT NULL) LIMIT 1 FOR UPDATE');
+    $q->execute([$branch,$shift['business_date'],$workingDate]);if($q->fetchColumn())csc_bad('A business day in this duty period is locked. Reopen it before correction.',409);
+}
+/** Operational dates are independent of the time a user enters the receipt. */
+function csc_adjustment_date(array $shift,string $workingDate,mixed $raw): string {
+    $date=csc_duty_date($raw===null || $raw===''?$workingDate:$raw);
+    $start=max((string)$shift['business_date'],substr((string)$shift['started_at'],0,10));
+    if($date<$start || $date>$workingDate)csc_bad('Adjustment date must be between duty start '.$start.' and Working Date '.$workingDate.'.',422);
+    return $date;
+}
+function csc_adjustment_stamp(array $shift,string $date): string {
+    // Historical date-only entries use the start of that business day, or actual duty start if later.
+    // Date-only entry: use a business-time anchor, never the delayed submission time.
+    if($shift['shift_end_at']!==null && $date>substr($shift['shift_end_at'],0,10))csc_bad('Transaction date '.$date.' is after configured shift closing '.$shift['shift_end_at'].'. Correct duty timing first.',409);
+    return max((string)$shift['started_at'],$date.' 00:00:00');
+}
+function csc_adjustment_day_id(PDO $db,int $branch,string $date): int {
+    csc_correct_day($db,$branch,$date);
+    $q=$db->prepare('SELECT id FROM operational_days WHERE branch_id=? AND business_date=? FOR UPDATE');
+    $q->execute([$branch,$date]);$id=$q->fetchColumn();
+    if($id!==false)return (int)$id;
+    $q=$db->prepare('INSERT INTO operational_days(branch_id,business_date,status) VALUES(?,?,1)');$q->execute([$branch,$date]);return (int)$db->lastInsertId();
+}
+function csc_check_adjustment_dates(array $financial,array $shift,string $date): void {
+    $start=max((string)$shift['business_date'],substr((string)$shift['started_at'],0,10));
+    foreach($financial['adjustments'] as $event){
+        $actual=(string)($event['transaction_date']??'');
+        if($actual==='' || $actual<$start || $actual>$date){
+            $label=str_replace('_',' ',(string)$event['adjustment_kind']);
+            csc_bad(ucfirst($label).' #'.$event['id'].' is dated '.($actual?:'unknown').', outside the duty period '.$start.' to '.$date.'. Review its actual transaction date using Correct Adjustment Dates.',409);
+        }
+    }
+}
+/** Normal closing uses the configured shift end, never the request submission date. */
+function csc_header_closing_input(array $shift,string $workingDate,array $input): array {
+    if($workingDate!==$shift['business_date'])csc_bad('Select duty #'.$shift['id'].' Working Date '.$shift['business_date'].' in the header before closing.',409);
+    $end=(string)($shift['shift_end_at']??'');
+    if($end==='')csc_bad('Duty #'.$shift['id'].' ('.$shift['cashier'].') has saved opening '.$shift['started_at'].' outside its configured shift on '.$shift['business_date'].'. Open Edit Duty Details to confirm the correct working date and shift; meter readings and cash amounts will be preserved.',409);
+    $date=substr($end,0,10);$time=substr($end,11,8);
+    // Stale clients must reload rather than post against a different period.
+    if((!empty($input['closing_date']) && $input['closing_date']!==$date) || (!empty($input['closing_time']) && ($input['closing_time']!==$time && $input['closing_time'].':00'!==$time)))csc_bad('Duty #'.$shift['id'].' closing period is '.$end.'. Refresh the page or use Edit Duty Details for a correction.',409);
+    $input['closing_date']=$date;$input['closing_time']=$time;return $input;
+}
+/** Validate closing against actual activity, returning a specific source and timestamp. */
+function csc_closing_stamp(string $date,array $input,array $shift): string {
+    if(empty($input['closing_time']))csc_bad('Enter the actual closing time for '.$date.' before ending duty.',422);
+    $end=duty_stamp($date,$input['closing_time'],true);
+    if($end<=(string)$shift['started_at'])csc_bad('Closing '.$end.' must be after duty start '.$shift['started_at'].'.',422);
+    if($shift['shift_end_at']!==null && (new DateTimeImmutable($end))->getTimestamp()-(new DateTimeImmutable($shift['started_at']))->getTimestamp()>86400)csc_bad('Actual closing exceeds 24 hours. Correct the duty date/time instead of combining multiple working days.',409);
+    return $end;
+}
+function csc_check_period_and_meters(PDO $db,int $branch,array $shift,string $end,array $readings): void {
+    $id=(int)$shift['id'];$start=$shift['started_at'];
+    $q=$db->prepare('SELECT es.id,es.started_at,COALESCE(es.ended_at,'.duty_shift_end_sql('es').') AS period_end FROM employee_shifts es JOIN operational_days od ON od.id=es.operational_day_id WHERE od.branch_id=? AND es.employee_id=? AND es.id<>? AND es.status<>3 AND es.started_at<? AND (COALESCE(es.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(es.ended_at,'.duty_shift_end_sql('es').')>?) ORDER BY es.started_at LIMIT 1');
+    $q->execute([$branch,$shift['employee_id'],$id,$end,$start]);if($h=$q->fetch(PDO::FETCH_ASSOC))csc_bad($shift['cashier'].': actual closing '.$end.' overlaps duty #'.$h['id'].' ('.$h['started_at'].' to '.($h['period_end']??'unknown legacy closing').').',409);
+    $q=$db->prepare('SELECT ga.id,ga.gun_id,ga.started_at,ga.opening_meter_value,g.gun_code FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id AND g.branch_id=? WHERE ga.employee_shift_id=? AND ga.status=1');$q->execute([$branch,$id]);
+    $hquery=$db->prepare('SELECT ga.employee_shift_id,ga.started_at,ga.ended_at,COALESCE(ga.ended_at,'.duty_shift_end_sql('es').') AS period_end,ga.opening_meter_value,ga.closing_meter_value FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id JOIN operational_days od ON od.id=es.operational_day_id WHERE od.branch_id=? AND ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 ORDER BY ga.started_at,ga.id');
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $g){
+        $name=$g['gun_code'];$open=(string)$g['opening_meter_value'];$close=(string)$readings[$g['id']]['closing'];$prev=null;$next=null;
+        $hquery->execute([$branch,$g['gun_id'],$id]);
+        foreach($hquery->fetchAll(PDO::FETCH_ASSOC) as $h){
+            if(duty_period_overlap($g['started_at'],$end,$h['started_at'],$h['period_end']))csc_bad($name.': actual duty '.$g['started_at'].' to '.$end.' overlaps duty #'.$h['employee_shift_id'].' ('.$h['started_at'].' to '.($h['period_end']??'unknown legacy closing').').',409);
+            if($h['period_end']!==null && $h['period_end']<=$g['started_at'] && ($prev===null||$h['period_end']>$prev['period_end']))$prev=$h;
+            if($h['started_at']>=$end && ($next===null||$h['started_at']<$next['started_at']))$next=$h;
+        }
+        $min=$prev['closing_meter_value']??$prev['opening_meter_value']??null;
+        if($min!==null && duty_meter_compare($open,(string)$min)<0)csc_bad($name.': opening '.$open.' is below duty #'.$prev['employee_shift_id'].' meter '.$min.'. Correct meter history.',409);
+        if($prev && $prev['ended_at']===$g['started_at'] && $prev['closing_meter_value']!==null && duty_meter_compare($open,(string)$prev['closing_meter_value'])!==0)csc_bad($name.': opening '.$open.' must equal adjacent duty #'.$prev['employee_shift_id'].' closing '.$prev['closing_meter_value'].'.',409);
+        if($next && $next['opening_meter_value']!==null){$n=(string)$next['opening_meter_value'];if(duty_meter_compare($close,$n)>0 || ($next['started_at']===$end && duty_meter_compare($close,$n)!==0))csc_bad($name.': closing '.$close.' conflicts with next duty #'.$next['employee_shift_id'].' opening '.$n.' at '.$next['started_at'].'. Correct the actual readings.',409);}
+    }
+}
+/** A duty's physical end is not the deadline for recording its settlement.
+ * Check time-sensitive fuel events against the end meter period; check posted
+ * financial documents against their branch and operational dates, without
+ * rewriting their original receipt, expense, or invoice timestamps.
+ */
+function csc_check_end_activity(PDO $db,int $branch,array $shift,string $end): void {
+    $id=(int)$shift['id'];$startDate=(string)$shift['business_date'];$endDate=substr($end,0,10);
+    $physicalChecks=[
+      'Gun meter reading'=> 'SELECT gr.id,gr.read_at AS stamp FROM gun_readings gr JOIN gun_assignments ga ON ga.id=gr.assignment_id WHERE ga.employee_shift_id=? AND gr.read_at>? ORDER BY gr.read_at LIMIT 1',
+      'Credit issue'=> 'SELECT ii.id,ii.issued_at AS stamp FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id WHERE ga.employee_shift_id=? AND ii.status=1 AND ii.issued_at>? ORDER BY ii.issued_at LIMIT 1'];
+    foreach($physicalChecks as $label=>$sql){
+        $q=$db->prepare($sql);$q->execute([$id,$end]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if($row)csc_bad($label.' #'.$row['id'].' is recorded at '.$row['stamp'].', after physical shift closing '.$end.'. Review the fuel activity or correct the duty shift. No settlement date needs to be changed for this error.',409);
+    }
+    // Operational day is authoritative for linked financial documents. A receipt
+    // can be entered after shift end (or on a later submission date) without
+    // changing the physical fuel period or the saved financial timestamp.
+    $dayChecks=[
+      'Collection'=> 'SELECT t.id,t.branch_id,t.received_at AS stamp,od.business_date AS working_date FROM collections t LEFT JOIN operational_days od ON od.id=t.operational_day_id AND od.branch_id=t.branch_id WHERE t.employee_shift_id=? AND t.status=1 AND (t.branch_id<>? OR od.id IS NULL OR od.business_date<? OR od.business_date>?) ORDER BY t.id LIMIT 1',
+      'Expense'=> 'SELECT t.id,t.branch_id,t.expense_date AS stamp,od.business_date AS working_date FROM expenses t LEFT JOIN operational_days od ON od.id=t.operational_day_id AND od.branch_id=t.branch_id WHERE t.employee_shift_id=? AND t.status=1 AND (t.branch_id<>? OR od.id IS NULL OR od.business_date<? OR od.business_date>?) ORDER BY t.id LIMIT 1',
+      'Sale document'=> 'SELECT t.id,t.branch_id,t.issued_at AS stamp,od.business_date AS working_date FROM sales t LEFT JOIN operational_days od ON od.id=t.operational_day_id AND od.branch_id=t.branch_id WHERE t.employee_shift_id=? AND t.status<>3 AND (t.branch_id<>? OR od.id IS NULL OR od.business_date<? OR od.business_date>?) ORDER BY t.id LIMIT 1',
+      'Lube sale'=> 'SELECT t.id,t.branch_id,t.sale_date AS stamp,t.sale_date AS working_date FROM lube_sales t WHERE t.employee_shift_id=? AND (t.branch_id<>? OR t.sale_date<? OR t.sale_date>?) ORDER BY t.id LIMIT 1'];
+    foreach($dayChecks as $label=>$sql){
+        $q=$db->prepare($sql);$q->execute([$id,$branch,$startDate,$endDate]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if($row)csc_bad($label.' #'.$row['id'].' is linked to duty #'.$id.' but has branch #'.$row['branch_id'].' and Working Date '.($row['working_date']??'unknown').' (saved '.$row['stamp'].'). Expected branch #'.$branch.' and Working Date '.$startDate.' to '.$endDate.'. Review the transaction link; the receipt time itself is not a restriction.',409);
+    }
+    // Cash handovers and adjustments are validated separately against their
+    // explicit transaction dates in csc_check_adjustment_dates (including legacy
+    // handovers). Do not compare their recorded_at time to the physical shift end.
+}
+function csc_match_amount(mixed $saved,mixed $expected,int $precision=2): void {
+    if(csc_num($saved,'saved value',$precision)!==csc_num($expected,'previous value',$precision))csc_bad('This entry has changed. Reload and retry.',409);
+}
+function csc_single_allocation(PDO $db,string $column,int $entry,mixed $amount): array {
+    // Only one original, unreversed tender may be corrected here. Split or reconciled allocations require source review.
+    if(!in_array($column,['expense_id','collection_id'],true))csc_bad('Invalid allocation source.');
+    $q=$db->prepare('SELECT * FROM payment_allocations WHERE '.$column.'=? FOR UPDATE');$q->execute([$entry]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    if(count($rows)!==1 || !in_array((int)$rows[0]['clearing_status'],[1,2],true) || abs((float)$rows[0]['amount']-(float)$amount)>0.005)csc_bad('Payment allocation is incomplete, split or reversed. Review the source transaction first.',409);
+    return $rows[0];
+}
+/** Reopen only a terminal finalized duty with no downstream dependency.
+ * Keep actual receipts, expenses and meter inputs. Reverse only the derived tender
+ * declarations that the finalizer generated, after matching their exact snapshot.
+ */
+function csc_reopen_completed(PDO $db,array $access,int $branch,int $company,int $id,array $input,array $methods): array {
+    $reason=trim((string)($input['reason']??''));
+    if(mb_strlen($reason)<5||mb_strlen($reason)>255)csc_bad('Enter a correction reason (5–255 characters).');
+    if(($input['confirm_reopen']??false)!==true)csc_bad('Confirm that the duty will become a draft and must be reconciled again.');
+    $shift=csc_shift($db,$id,$branch,true);$closed=csc_closing_row($db,$id,true);
+    if((int)$shift['status']!==2||!$shift['ended_at']||!$closed||(int)$closed['status']!==2)csc_bad('Duty #'.$id.' is not a finalized completed duty. Refresh Duty History.',409);
+    if(($input['previous_end']??null)!==$shift['ended_at'] || !is_string($input['revision']??null) || !hash_equals(hash('sha256',(string)$closed['closing_json'].'|'.$closed['closed_at']),$input['revision']))csc_bad('Duty #'.$id.' changed since you reviewed it. Reload Duty History.',409);
+    $q=$db->prepare('SELECT od.business_date FROM operational_days od LEFT JOIN day_closings dc ON dc.operational_day_id=od.id AND dc.status=1 WHERE od.branch_id=? AND od.business_date>=? AND (od.status<>1 OR dc.id IS NOT NULL) ORDER BY od.business_date LIMIT 1 FOR UPDATE');
+    $q->execute([$branch,$shift['business_date']]);$locked=$q->fetchColumn();if($locked)csc_bad('Duty #'.$id.' cannot be reopened: business day '.$locked.' is locked. Review downstream DSR and reopen it using the authorized workflow first.',409);
+    $q=$db->prepare('SELECT id,started_at,ended_at FROM employee_shifts es WHERE employee_id=? AND id<>? AND status<>3 AND started_at<? AND (COALESCE(es.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(es.ended_at,'.duty_shift_end_sql('es').')>?) ORDER BY started_at LIMIT 1 FOR UPDATE');
+    $q->execute([(int)$shift['employee_id'],$id,$shift['ended_at'],$shift['started_at']]);$other=$q->fetch(PDO::FETCH_ASSOC);
+    if($other)csc_bad($shift['cashier'].' has a later or overlapping duty #'.$other['id'].' starting '.$other['started_at'].'. Reopening duty #'.$id.' would corrupt duty history.',409);
+    $q=$db->prepare('SELECT ga.*,g.gun_code FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id AND g.branch_id=? WHERE ga.employee_shift_id=? FOR UPDATE');$q->execute([$branch,$id]);$guns=$q->fetchAll(PDO::FETCH_ASSOC);
+    if(!$guns)csc_bad('Duty #'.$id.' has no gun assignments. Manual reconciliation required.',409);
+    $snapshot=json_decode((string)$closed['closing_json'],true,512,JSON_THROW_ON_ERROR);
+    if(!is_array($snapshot['readings']??null)||!is_array($snapshot['tenders']??null)||!is_array($snapshot['summary']??null))csc_bad('Final closing snapshot is incomplete. Manual reconciliation required.',409);
+    foreach($guns as $g){
+        if((int)$g['status']!==2||$g['ended_at']!==$shift['ended_at']||$g['closing_meter_value']===null||!isset($snapshot['readings'][$g['id']]['closing'])||csc_num($g['closing_meter_value'],'saved meter',3)!==csc_num($snapshot['readings'][$g['id']]['closing'],'snapshot meter',3))csc_bad($g['gun_code'].': finalized meter records do not match the closing snapshot. Manual reconciliation required.',409);
+        $q=$db->prepare('SELECT ga.employee_shift_id,ga.started_at,ga.ended_at FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id WHERE ga.gun_id=? AND ga.employee_shift_id<>? AND es.status<>3 AND ga.started_at<? AND (COALESCE(ga.ended_at,'.duty_shift_end_sql('es').') IS NULL OR COALESCE(ga.ended_at,'.duty_shift_end_sql('es').')>?) ORDER BY ga.started_at LIMIT 1 FOR UPDATE');
+        $q->execute([(int)$g['gun_id'],$id,$shift['ended_at'],$g['started_at']]);$other=$q->fetch(PDO::FETCH_ASSOC);
+        if($other)csc_bad($g['gun_code'].' has a later or overlapping duty #'.$other['employee_shift_id'].' starting '.$other['started_at'].'. Cannot reopen duty #'.$id.'.',409);
+    }
+    $byId=array_column($methods,null,'id');$expected=[];
+    foreach($snapshot['tenders'] as $methodId=>$amount){$value=csc_num($amount,'saved tender');if((float)$value<=0)continue;
+        if(!isset($byId[$methodId]))csc_bad('A finalized payment method is no longer active. Manual reconciliation required.',409);
+        $type=match($byId[$methodId]['code']){'CASH'=>1,'UPI'=>3,'CARD'=>4,default=>5};$expected[]=$type.':'.$value;
+    }
+    if(abs(erp_calc_cashier_declared($snapshot['tenders'])-(float)$closed['declared_amount'])>0.005)csc_bad('Final tender amounts do not match declared total. Manual reconciliation required.',409);
+    $q=$db->prepare('SELECT * FROM employee_cash_entries WHERE employee_shift_id=? AND entry_type IN (1,3,4,5) ORDER BY id FOR UPDATE');$q->execute([$id]);$declarations=$q->fetchAll(PDO::FETCH_ASSOC);$actual=[];
+    foreach($declarations as $entry){if($entry['recorded_at']!==$shift['ended_at']||$entry['received_by']!==null||$entry['denominations_json']!==null)csc_bad('Tender declaration #'.$entry['id'].' is not an identifiable original closing entry. Manual reconciliation required.',409);$actual[]=$entry['entry_type'].':'.csc_num($entry['amount'],'declared entry');}
+    sort($expected);sort($actual);if($expected!==$actual)csc_bad('Closing tender entries do not exactly match the final snapshot. Manual reconciliation required.',409);
+    // The old finalizer only posted these derived declaration rows and set final status.
+    // Actual handovers (2), office given (6), advances (7), sales and expenses stay intact.
+    $del=$db->prepare('DELETE FROM employee_cash_entries WHERE id=? AND employee_shift_id=? AND entry_type IN (1,3,4,5)');
+    foreach($declarations as $entry){$del->execute([(int)$entry['id'],$id]);if($del->rowCount()!==1)csc_bad('Tender declaration changed. Retry.',409);}
+    $q=$db->prepare('UPDATE gun_assignments SET status=1,ended_at=NULL,closing_meter_value=NULL WHERE employee_shift_id=? AND status=2 AND ended_at=?');$q->execute([$id,$shift['ended_at']]);if($q->rowCount()!==count($guns))csc_bad('Gun records changed. Retry.',409);
+    $q=$db->prepare('UPDATE employee_shifts SET status=1,ended_at=NULL WHERE id=? AND status=2 AND ended_at=?');$q->execute([$id,$shift['ended_at']]);if($q->rowCount()!==1)csc_bad('Duty changed. Retry.',409);
+    $draft=$snapshot;unset($draft['summary'],$draft['actual_ended_at'],$draft['closing_date'],$draft['closing_time']);
+    $q=$db->prepare('UPDATE cashier_shift_closings SET status=1,closing_json=?,expected_amount=NULL,declared_amount=NULL,difference_amount=NULL,closed_by=NULL,closed_at=NULL,updated_by=? WHERE shift_id=? AND status=2');
+    $actor=(int)$access['user']['id'];$q->execute([json_encode($draft,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$actor,$id]);if($q->rowCount()!==1)csc_bad('Final closing changed. Retry.',409);
+    // Write a mandatory audit record inside this transaction; audit failure rolls back the reopen.
+    $q=$db->prepare('INSERT INTO audit_logs(company_id,branch_id,user_id,menu_id,action_id,record_id,old_data,new_data,ip_address) VALUES(?,?,?,?,?,?,?,?,?)');
+    $q->execute([$company,$branch,$actor,(int)$access['menu']['id'],ACTION_UPDATE,$id,json_encode(['shift'=>$shift,'guns'=>$guns,'closing'=>$closed,'reversed_declarations'=>$declarations],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),json_encode(['operation'=>'reopen_finalized_duty','status'=>1,'reason'=>$reason,'entered_at'=>duty_now(),'actual_receipts_preserved'=>true],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),request_ip()]);
+    return ['shift_ref'=>encryptReference('employee-shift',$id),'duty_date'=>$shift['business_date']];
+}
 $method=request_method();$input=$method==='POST'?request_data():$_GET;$op=(string)($input['operation']??'detail');
-$action=$method==='GET'?ACTION_VIEW:match($op){'save_draft'=>ACTION_UPDATE,'add_adjustment'=>ACTION_UPDATE,'add_adjustments_batch'=>ACTION_UPDATE,'link_source'=>ACTION_UPDATE,'edit_duty'=>ACTION_UPDATE,'update_duty_details'=>ACTION_UPDATE,'update_mobile'=>ACTION_UPDATE,'finalize'=>ACTION_FINALIZE,default=>0};
+$action=$method==='GET'?ACTION_VIEW:match($op){'save_draft'=>ACTION_UPDATE,'add_adjustment'=>ACTION_UPDATE,'add_adjustments_batch'=>ACTION_UPDATE,'edit_cash_receipt'=>ACTION_UPDATE,'delete_cash_receipt'=>ACTION_UPDATE,'correct_entry'=>ACTION_UPDATE,'correct_adjustment_date'=>ACTION_UPDATE,'correct_tender'=>ACTION_UPDATE,'link_source'=>ACTION_UPDATE,'edit_duty'=>ACTION_UPDATE,'update_duty_details'=>ACTION_UPDATE,'update_mobile'=>ACTION_UPDATE,'reopen_completed'=>ACTION_FINALIZE,'preview_closing'=>ACTION_FINALIZE,'finalize'=>ACTION_FINALIZE,default=>0};
 if(!$action)json_error('Unsupported operation.',422);
 $access=require_permission('cashiers-on-duty.php',$action);
 try{
     $db=db();[$branch,$company]=csc_scope($db,$access['user']);$actor=(int)$access['user']['id'];
     $id=csc_shift_id($input);$methods=csc_methods($db,$company);
+    if($method==='POST'&&$op==='reopen_completed'){
+        require_permission('cashiers-on-duty.php',ACTION_UPDATE);
+        require_permission('cashiers-on-duty.php',ACTION_VIEW_HISTORY);
+        $db->beginTransaction();$lock=$db->prepare('SELECT id FROM branches WHERE id=? FOR UPDATE');$lock->execute([$branch]);$lock->fetchColumn();
+        $result=csc_reopen_completed($db,$access,$branch,$company,$id,$input,$methods);
+        $db->commit();json_success('Duty reopened for correction. Actual receipts are preserved. Review the actual dates, readings and amounts, then End Duty again.',$result);
+    }
+    $workingDate=csc_duty_date($input['working_date']??null);
+    // Closing date is explicitly selected and can be the next day for overnight work.
     if($method==='GET'){
-        $shift=csc_shift($db,$id,$branch);$detail=csc_detail($db,$shift,$branch,$company,$methods);
+        $shift=csc_shift($db,$id,$branch);
+        if($workingDate!==null)csc_require_working_date($shift,$workingDate);
+        $detail=csc_detail($db,$shift,$branch,$company,$methods,$workingDate);
+        $detail['working_date']=$workingDate;
         $mayEdit=(int)$shift['status']===1 && $shift['ended_at']===null && (int)$shift['day_status']===1;
         $detail['header_editable']=$mayEdit;
         $identityEditable=$mayEdit;
         if($mayEdit){try{csc_require_unposted_duty($db,$id);}catch(RuntimeException $e){$identityEditable=false;}}
         $detail['identity_editable']=$identityEditable;
+        $detail['retime_editable']=false;if($mayEdit){try{csc_retime_allowed($db,$id);$detail['retime_editable']=true;}catch(RuntimeException $e){$detail['retime_reason']=$e->getMessage();}}
         $formMenu=$db->prepare('SELECT * FROM menus WHERE menu_path=? AND status=1 LIMIT 1');$formMenu->execute(['employee-form.php']);$formRow=$formMenu->fetch(PDO::FETCH_ASSOC);
         $detail['can_edit_mobile']=$formRow && in_array(ACTION_UPDATE,effective_actions_for_menu($access['user'],$formRow),true);
         $detail['allowed_actions']=array_map('intval',$access['actions']);json_success('Shift details loaded.',$detail);
     }
+    // Read-only server preview using the same engine as final posting.
+    if($op==='preview_closing'){
+        $shift=csc_shift($db,$id,$branch);csc_active($shift);
+        $input=csc_header_closing_input($shift,$workingDate,$input);
+        $date=csc_duty_date($input['closing_date']??substr((string)($shift['shift_end_at']??$shift['started_at']),0,10));
+        csc_require_working_date($shift,$date);
+        $end=csc_closing_stamp($date,$input,$shift);
+        csc_check_end_activity($db,$branch,$shift,$end);
+        $guns=csc_guns($db,$id,$branch,$end);if(!$guns)csc_bad('No assigned guns.');
+        foreach($guns as $gun)if(!$gun['active'])csc_bad('One gun is already handed over. Refresh.',409);
+        [$readings,$tenders,$note]=csc_inputs($input['readings']??[],$input['tenders']??[],$input['notes']??'',$guns,$methods);
+        $fuel=csc_fuel($guns,$readings,true);if($fuel['errors'])csc_bad(implode(' ',$fuel['errors']),409);
+        csc_check_period_and_meters($db,$branch,$shift,$end,$readings);
+        $shift['branch_id']=$branch;$financial=csc_finances($db,$shift,$guns);
+        csc_check_adjustment_dates($financial,$shift,$date);
+        $expected=erp_calc_cashier_expected((float)$fuel['total'],$financial);
+        if($expected<-0.01)csc_bad('Accountable amount is negative. Check transaction links and readings.',409);
+        $tenders=csc_cash_tenders($tenders,$methods,$financial['cash_handovers']);
+        $declared=erp_calc_cashier_declared($tenders);
+        json_success('Closing calculation preview.',['expected'=>$expected,'declared'=>$declared,'difference'=>erp_calc_cashier_difference($declared,$expected),'fuel'=>$fuel]);
+    }
     if($op==='update_mobile')require_permission('employee-form.php',ACTION_UPDATE);
-    $db->beginTransaction();$shift=csc_shift($db,$id,$branch,true);csc_active($shift);
+    $db->beginTransaction();
+    // Serialize assignments, rate changes and closings in this branch.
+    $branchLock=$db->prepare('SELECT id FROM branches WHERE id=? FOR UPDATE');$branchLock->execute([$branch]);$branchLock->fetchColumn();
+    $shift=csc_shift($db,$id,$branch,true);csc_active($shift);
+    if($workingDate!==null)csc_require_working_date($shift,$workingDate);
     $closed=csc_closing_row($db,$id,true);
     if($op==='edit_duty' || $op==='update_duty_details'){
-        $result=$op==='update_duty_details'?csc_change_duty_details($db,$input,$shift,$branch,$access,$company):csc_change_duty($db,$input,$shift,$branch,$access,$company);
+        $result=$op==='update_duty_details'?((($input['reset_shift_timing']??false)===true)?csc_retime_duty($db,$input,$shift,$branch,$access,$company):csc_change_duty_details($db,$input,$shift,$branch,$access,$company)):csc_change_duty($db,$input,$shift,$branch,$access,$company);
         $db->commit();json_success(!empty($result['unchanged'])?'No changes needed.':'Duty details updated.',$result);
     }
     if($op==='update_mobile'){
@@ -436,9 +825,203 @@ try{
         $db->commit();json_success('Cashier mobile updated.');
     }
     if($closed && (int)$closed['status']===2)csc_bad('This duty is already finalized.',409);
+    if($op==='correct_adjustment_date'){
+        csc_correct_guard($db,$branch,$shift,$workingDate);
+        $kind=(string)($input['kind']??'');$entry=filter_var($input['entry_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $types=['cash_handover'=>2,'office_given'=>6,'advance_returned'=>7];
+        if(!$entry || (!isset($types[$kind]) && $kind!=='cashier_expense'))csc_bad('Invalid adjustment.');
+        $reason=trim((string)($input['reason']??''));if(mb_strlen($reason)<5||mb_strlen($reason)>255)csc_bad('Enter a correction reason (5–255 characters).');
+        $newDate=csc_adjustment_date($shift,$workingDate,$input['transaction_date']??null);
+        $draft=csc_saved($db,$id);$index=null;
+        foreach($draft['adjustments'] as $i=>$event){if(($event['adjustment_kind']??'')===$kind&&(int)($event['entry_id']??0)===$entry){$index=$i;break;}}
+        if($index===null && $kind!=='cash_handover')csc_bad('Adjustment not found in this duty.',409);
+        $old=$index===null?null:$draft['adjustments'][$index];
+        if($kind==='cashier_expense'){
+            $q=$db->prepare('SELECT e.*,od.business_date FROM expenses e JOIN operational_days od ON od.id=e.operational_day_id AND od.branch_id=e.branch_id WHERE e.id=? AND e.branch_id=? AND e.employee_shift_id=? AND e.status=1 FOR UPDATE');$q->execute([$entry,$branch,$id]);
+        }else{
+            $q=$db->prepare('SELECT * FROM employee_cash_entries WHERE id=? AND employee_shift_id=? AND entry_type=? FOR UPDATE');$q->execute([$entry,$id,$types[$kind]]);
+        }
+        $before=$q->fetch(PDO::FETCH_ASSOC);if(!$before)csc_bad('Adjustment no longer exists.',409);
+        $oldDate=csc_duty_date(!empty($old['transaction_date'])?$old['transaction_date']:substr((string)($before['expense_date']??$before['recorded_at']),0,10));
+        if($oldDate!==($input['previous_date']??null))csc_bad('Adjustment date changed. Reload and review.',409);
+        csc_match_amount($before['amount'],$input['previous_amount']??null);
+        csc_correct_day($db,$branch,$oldDate);csc_correct_day($db,$branch,$newDate);csc_correct_day($db,$branch,substr((string)($before['expense_date']??$before['recorded_at']),0,10));
+        $stamp=csc_adjustment_stamp($shift,$newDate);
+        if($kind==='cashier_expense'){
+            csc_correct_day($db,$branch,$before['business_date']);csc_correct_day($db,$branch,substr((string)$before['expense_date'],0,10));
+            $allocation=csc_single_allocation($db,'expense_id',$entry,$before['amount']);
+            $dayId=csc_adjustment_day_id($db,$branch,$newDate);
+            $db->prepare('UPDATE expenses SET operational_day_id=?,expense_date=? WHERE id=?')->execute([$dayId,$stamp,$entry]);
+            $db->prepare('UPDATE payment_allocations SET reference_date=? WHERE id=?')->execute([$newDate,$allocation['id']]);
+        }else{
+            $db->prepare('UPDATE employee_cash_entries SET recorded_at=? WHERE id=? AND employee_shift_id=?')->execute([$stamp,$entry,$id]);
+        }
+        $event=$old??['adjustment_kind'=>$kind,'entry_id'=>$entry,'amount'=>$before['amount'],'created_at'=>$before['recorded_at'],'notes'=>'','reference_no'=>''];
+        $event['transaction_date']=$newDate;$event['updated_by']=$actor;$event['updated_at']=duty_now();
+        if($index===null)$draft['adjustments'][]=$event;else $draft['adjustments'][$index]=$event;
+        csc_store_draft($db,$id,$draft,$actor);
+        csc_audit($access,$branch,$company,ACTION_UPDATE,['operation'=>'correct_adjustment_date','shift_id'=>$id,'kind'=>$kind,'entry_id'=>$entry,'old_date'=>$oldDate,'new_date'=>$newDate,'old_record'=>$before,'old_metadata'=>$old,'reason'=>$reason,'entered_at'=>duty_now()]);
+        $db->commit();json_success('Adjustment date corrected. Amount and denominations are unchanged.');
+    }
+    if($op==='edit_cash_receipt' || $op==='delete_cash_receipt'){
+        csc_correct_guard($db,$branch,$shift,$workingDate);
+        // Both are corrections to an open duty, covered by its existing Update permission.
+        // The surrounding branch/duty locks and finalized-status checks apply to both operations.
+        $receiptId=filter_var($input['receipt_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!$receiptId)csc_bad('Select a valid cash receipt.');
+        $q=$db->prepare('SELECT id,amount,recorded_at,received_by,denominations_json FROM employee_cash_entries WHERE id=? AND employee_shift_id=? AND entry_type=2 FOR UPDATE');
+        $q->execute([$receiptId,$id]);$receipt=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$receipt)csc_bad('Cash receipt no longer exists in this duty. Reload and try again.',409);
+        $before=csc_num($receipt['amount'],'saved amount');
+        $expected=csc_num($input['previous_amount']??null,'previous amount');
+        if($before!==$expected)csc_bad('Cash receipt was changed by another user. Reload and try again.',409);
+        $draft=csc_saved($db,$id);$metadata=null;
+        foreach($draft['adjustments'] as $event){
+            if(is_array($event)&&($event['adjustment_kind']??'')==='cash_handover'&&(int)($event['entry_id']??0)===(int)$receiptId){$metadata=$event;break;}
+        }
+        $receiptDate=csc_duty_date($metadata['transaction_date']??substr((string)$receipt['recorded_at'],0,10));
+        $q=$db->prepare('SELECT od.id FROM operational_days od LEFT JOIN day_closings dc ON dc.operational_day_id=od.id AND dc.status=1 WHERE od.branch_id=? AND od.business_date=? AND (od.status<>1 OR dc.id IS NOT NULL) LIMIT 1 FOR UPDATE');
+        $q->execute([$branch,$receiptDate]);if($q->fetchColumn())csc_bad('The cash receipt belongs to a locked business day. Reopen it before making a correction.',409);
+        $after=null;
+        if($op==='edit_cash_receipt'){
+            $after=csc_num($input['amount']??null,'cash amount',2,false);
+            $oldCounts=json_decode((string)$receipt['denominations_json'],true);
+            if(array_key_exists('denominations',$input)){
+                if(($input['previous_denominations']??null)!=$oldCounts)csc_bad('Denominations changed. Reload and try again.',409);
+                $counts=erp_calc_cash_denominations($input['denominations'],$after);
+            }else{$counts=erp_calc_cash_denominations($oldCounts,$after);}
+            $q=$db->prepare('UPDATE employee_cash_entries SET amount=?,denominations_json=? WHERE id=? AND employee_shift_id=? AND entry_type=2');
+            $q->execute([$after,$counts===null?null:json_encode($counts,JSON_THROW_ON_ERROR),$receiptId,$id]);
+        }else{
+            $q=$db->prepare('DELETE FROM employee_cash_entries WHERE id=? AND employee_shift_id=? AND entry_type=2');
+            $q->execute([$receiptId,$id]);
+            if($q->rowCount()!==1)csc_bad('Cash receipt no longer exists.',409);
+        }
+        foreach($draft['adjustments'] as &$event){
+            if(!is_array($event)||($event['adjustment_kind']??'')!=='cash_handover'||(int)($event['entry_id']??0)!==(int)$receiptId)continue;
+            if($after!==null){$event['amount']=$after;$event['updated_by']=$actor;$event['updated_at']=duty_now();}
+            else{
+                // Keep the original request token so a delayed retry cannot recreate a deleted receipt.
+                $event['adjustment_kind']='cash_handover_deleted';$event['deleted_by']=$actor;$event['deleted_at']=duty_now();
+            }
+        }
+        unset($event);
+        $received=csc_cash_received($db,$id);
+        $draft['tenders']=csc_cash_tenders($draft['tenders'],$methods,$received);
+        csc_store_draft($db,$id,$draft,$actor);
+        csc_audit($access,$branch,$company,ACTION_UPDATE,['operation'=>$op,'shift_id'=>$id,'receipt_id'=>(int)$receiptId,
+            'transaction_date'=>$receiptDate,'old_amount'=>$before,'new_amount'=>$after,'old_receipt'=>$receipt,'old_metadata'=>$metadata,'new_denominations'=>$counts??null,'cash_received'=>$received]);
+        $db->commit();json_success($after===null?'Cash receipt deleted.':'Cash receipt updated.',['cash_received'=>$received]);
+    }
+    if($op==='correct_tender'){
+        csc_correct_guard($db,$branch,$shift,$workingDate);
+        $draft=csc_saved($db,$id);$methodId=filter_var($input['method_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $rowIndex=filter_var($input['row_index']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+        $byId=array_column($methods,null,'id');
+        if(!$methodId||$rowIndex===false||!isset($byId[$methodId])||$byId[$methodId]['code']==='CASH')csc_bad('Invalid payment entry.');
+        $rows=$draft['tender_details'][$methodId]??[];$before=$rows[$rowIndex]??null;
+        if(!is_array($before))csc_bad('Payment entry no longer exists. Reload.',409);
+        // Compare the complete canonical row to guard against index shifts or concurrent edits.
+        $previous=$input['previous']??null;if(!is_array($previous)||$previous!=$before)csc_bad('Payment entry changed. Reload.',409);
+        $delete=($input['delete']??false)===true;
+        if($delete)array_splice($rows,$rowIndex,1);else $rows[$rowIndex]['amount']=csc_num($input['amount']??null,'payment amount',2,false);
+        $draft['tender_details'][$methodId]=$rows;
+        $draft['tenders'][$methodId]=number_format(erp_calc_sum_amounts(array_column($rows,'amount')),2,'.','');
+        $validated=csc_tender_details($db,[$methodId=>$rows],$methods,$branch,$draft['tenders']);
+        $draft['tender_details'][$methodId]=$validated[$methodId];
+        $draft['tenders']=csc_cash_tenders($draft['tenders'],$methods,csc_cash_received($db,$id));
+        csc_store_draft($db,$id,$draft,$actor);
+        csc_audit($access,$branch,$company,ACTION_UPDATE,['operation'=>'correct_tender','shift_id'=>$id,'method_id'=>$methodId,'before'=>$before,'after'=>$delete?null:$rows[$rowIndex]]);
+        $db->commit();json_success($delete?'Payment entry deleted.':'Payment entry updated.');
+    }
+    if($op==='correct_entry'){
+        csc_correct_guard($db,$branch,$shift,$workingDate);
+        $kind=(string)($input['kind']??'');$entry=filter_var($input['entry_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!$entry||!in_array($kind,['office_given','advance_returned','cashier_expense','collection','credit_issue','lube_line'],true))csc_bad('Invalid entry.');
+        $delete=($input['delete']??false)===true;$draft=csc_saved($db,$id);$metadata=null;$before=null;$after=null;
+        if(in_array($kind,['office_given','advance_returned','cashier_expense'],true)){
+            foreach($draft['adjustments'] as $event){if(($event['adjustment_kind']??'')===$kind&&(int)($event['entry_id']??0)===$entry){$metadata=$event;break;}}
+            if(!$metadata)csc_bad('Adjustment not found in this duty.',409);
+            csc_correct_day($db,$branch,csc_duty_date($metadata['transaction_date']??substr((string)$metadata['created_at'],0,10)));
+            if($kind==='cashier_expense'){
+                $q=$db->prepare('SELECT e.*,od.business_date FROM expenses e JOIN operational_days od ON od.id=e.operational_day_id WHERE e.id=? AND e.branch_id=? AND e.employee_shift_id=? AND e.status=1 FOR UPDATE');$q->execute([$entry,$branch,$id]);$before=$q->fetch(PDO::FETCH_ASSOC);
+                if(!$before)csc_bad('Expense not found.',409);csc_correct_day($db,$branch,$before['business_date']);
+                $allocation=csc_single_allocation($db,'expense_id',$entry,$before['amount']);
+                csc_match_amount($before['amount'],$input['previous_amount']??null);
+                if($delete){$db->prepare('UPDATE expenses SET status=2 WHERE id=?')->execute([$entry]);$db->prepare('UPDATE payment_allocations SET clearing_status=4 WHERE id=?')->execute([$allocation['id']]);}
+                else{$after=csc_num($input['amount']??null,'expense amount',2,false);$db->prepare('UPDATE expenses SET amount=? WHERE id=?')->execute([$after,$entry]);$db->prepare('UPDATE payment_allocations SET amount=? WHERE id=?')->execute([$after,$allocation['id']]);}
+            }else{
+                $type=$kind==='office_given'?6:7;$q=$db->prepare('SELECT * FROM employee_cash_entries WHERE id=? AND employee_shift_id=? AND entry_type=? FOR UPDATE');$q->execute([$entry,$id,$type]);$before=$q->fetch(PDO::FETCH_ASSOC);
+                if(!$before)csc_bad('Adjustment not found.',409);csc_match_amount($before['amount'],$input['previous_amount']??null);
+                if($delete)$db->prepare('DELETE FROM employee_cash_entries WHERE id=?')->execute([$entry]);else{$after=csc_num($input['amount']??null,'amount',2,false);$db->prepare('UPDATE employee_cash_entries SET amount=? WHERE id=?')->execute([$after,$entry]);}
+            }
+            foreach($draft['adjustments'] as &$event){if(($event['adjustment_kind']??'')!==$kind||(int)($event['entry_id']??0)!==$entry)continue;
+                if($delete){$event['adjustment_kind']=$kind.'_deleted';$event['deleted_by']=$actor;$event['deleted_at']=duty_now();}else{$event['amount']=$after;$event['updated_by']=$actor;$event['updated_at']=duty_now();}}
+            unset($event);csc_store_draft($db,$id,$draft,$actor);
+        }elseif($kind==='collection'){
+            require_permission('credit-payments.php',ACTION_RECEIVE_PAYMENT);
+            $q=$db->prepare('SELECT c.*,od.business_date FROM collections c JOIN operational_days od ON od.id=c.operational_day_id WHERE c.id=? AND c.branch_id=? AND c.employee_shift_id=? AND c.status=1 FOR UPDATE');$q->execute([$entry,$branch,$id]);$before=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$before)csc_bad('Credit receipt not found.',409);csc_correct_day($db,$branch,$before['business_date']);
+            if($before['indent_issue_id']!==null||$before['temporary_credit_id']!==null)csc_bad('Receipt belongs to a credit slip or temporary credit. Correct the original transaction first.',409);
+            $q=$db->prepare('SELECT id FROM collection_allocations WHERE collection_id=? LIMIT 1 FOR UPDATE');$q->execute([$entry]);if($q->fetchColumn())csc_bad('Receipt is allocated to an invoice. Undo the allocation before correction.',409);
+            $q=$db->prepare('SELECT id FROM indent_groups WHERE id=? AND branch_id=? FOR UPDATE');$q->execute([$before['indent_group_id'],$branch]);if(!$q->fetchColumn())csc_bad('Credit customer not found.',409);
+            $allocation=csc_single_allocation($db,'collection_id',$entry,$before['amount']);csc_match_amount($before['amount'],$input['previous_amount']??null);
+            if($delete){$db->prepare('UPDATE collections SET status=2 WHERE id=?')->execute([$entry]);$db->prepare('UPDATE payment_allocations SET clearing_status=4 WHERE id=?')->execute([$allocation['id']]);}
+            else{$after=csc_num($input['amount']??null,'receipt amount',2,false);if(!empty($before['denominations_json'])&&$after!==csc_num($before['amount'],'saved amount'))csc_bad('This receipt has counted denominations. Review the payment in Customer Ledger before changing its amount.',409);$db->prepare('UPDATE collections SET amount=? WHERE id=?')->execute([$after,$entry]);$db->prepare('UPDATE payment_allocations SET amount=? WHERE id=?')->execute([$after,$allocation['id']]);}
+        }elseif($kind==='credit_issue'){
+            require_permission('credit-slips.php',$delete?ACTION_DELETE:ACTION_UPDATE);
+            $q=$db->prepare('SELECT ii.*,od.business_date,ic.indent_group_id FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id JOIN operational_days od ON od.id=ii.operational_day_id JOIN indent_customers ic ON ic.id=ii.indent_customer_id WHERE ii.id=? AND ga.employee_shift_id=? AND od.branch_id=? AND ii.status=1 FOR UPDATE');$q->execute([$entry,$id,$branch]);$before=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$before)csc_bad('Credit slip not found.',409);csc_correct_day($db,$branch,$before['business_date']);csc_match_amount($before['quantity'],$input['previous_amount']??null,3);
+            $q=$db->prepare('SELECT id FROM sales_invoice_links WHERE indent_issue_id=? LIMIT 1 FOR UPDATE');$q->execute([$entry]);if($q->fetchColumn())csc_bad('Credit slip is linked to an invoice. Correct the invoice first.',409);
+            $q=$db->prepare('SELECT id FROM collections WHERE indent_issue_id=? AND status=1 LIMIT 1 FOR UPDATE');$q->execute([$entry]);if($q->fetchColumn())csc_bad('Credit slip has a linked receipt. Correct that receipt first.',409);
+            $q=$db->prepare('SELECT credit_limit FROM indent_groups WHERE id=? AND branch_id=? FOR UPDATE');$q->execute([$before['indent_group_id'],$branch]);$limit=$q->fetchColumn();if($limit===false)csc_bad('Credit customer not found.',409);
+            if($delete)$db->prepare('UPDATE indent_issues SET status=2 WHERE id=?')->execute([$entry]);else{
+                $after=csc_num($input['amount']??null,'credit quantity',3,false);if((float)$after>9999999999999.999)csc_bad('Credit quantity exceeds allowed maximum.');
+                if((float)$after>(float)$before['quantity']&&(float)$limit>0){
+                    $group=(int)$before['indent_group_id'];$q=$db->prepare('SELECT opening_date,opening_amount,balance_side FROM credit_account_opening_balances WHERE indent_group_id=?');$q->execute([$group]);$opening=$q->fetch(PDO::FETCH_ASSOC);$base=$opening?$opening['opening_date']:null;
+                    $balance=$opening?erp_calc_cents((float)$opening['opening_amount'])*((int)$opening['balance_side']===2?-1:1):0;
+                    $q=$db->prepare('SELECT COALESCE(SUM(ROUND(ii.quantity*ii.rate,2)),0) FROM indent_issues ii JOIN indent_customers ic ON ic.id=ii.indent_customer_id JOIN operational_days od ON od.id=ii.operational_day_id WHERE ic.indent_group_id=? AND od.branch_id=? AND ii.status=1'.($base?' AND od.business_date>?':''));$q->execute($base?[$group,$branch,$base]:[$group,$branch]);$balance+=erp_calc_cents((float)$q->fetchColumn());
+                    $q=$db->prepare('SELECT COALESCE(SUM(amount),0) FROM collections WHERE indent_group_id=? AND branch_id=? AND status=1 AND temporary_credit_id IS NULL'.($base?' AND received_at>?':''));$q->execute($base?[$group,$branch,$base.' 23:59:59']:[$group,$branch]);$balance-=erp_calc_cents((float)$q->fetchColumn());
+                    if(!$base||$before['business_date']>$base)$balance+=erp_calc_amount_cents((float)$after,(float)$before['rate'])-erp_calc_amount_cents((float)$before['quantity'],(float)$before['rate']);
+                    if($balance>erp_calc_cents((float)$limit))csc_bad('Updated credit slip would exceed the customer credit limit.',409);
+                }
+                if(erp_calc_amount_cents((float)$after,(float)$before['rate'])<1)csc_bad('Credit slip amount must be positive.');
+                $db->prepare('UPDATE indent_issues SET quantity=? WHERE id=?')->execute([$after,$entry]);
+            }
+        }else{
+            require_permission('lubes-sales.php',ACTION_UPDATE);
+            $q=$db->prepare('SELECT sl.*,s.sale_ref,s.sale_date,s.branch_id FROM lube_sale_lines sl JOIN lube_sales s ON s.id=sl.sale_id WHERE sl.id=? AND s.branch_id=? AND s.employee_shift_id=? FOR UPDATE');$q->execute([$entry,$branch,$id]);$before=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$before)csc_bad('Lube sale line not found.',409);csc_correct_day($db,$branch,$before['sale_date']);csc_match_amount($before['selling_rate'],$input['previous_amount']??null);
+            if($delete){
+                // Restore exactly the original stock quantity; protect subsequent stock movements/cost valuation.
+                $q=$db->prepare('SELECT quantity,average_cost FROM lube_location_stock WHERE branch_id=? AND product_id=? AND location_type=2 FOR UPDATE');$q->execute([$branch,$before['product_id']]);$stock=$q->fetch(PDO::FETCH_ASSOC);
+                $q=$db->prepare('SELECT * FROM lube_stock_movements WHERE branch_id=? AND product_id=? AND location_type=2 AND movement_type=5 AND reference_no=? FOR UPDATE');$q->execute([$branch,$before['product_id'],$before['sale_ref']]);$movements=$q->fetchAll(PDO::FETCH_ASSOC);
+                if(!$stock||count($movements)!==1||abs((float)$movements[0]['quantity_delta']+(float)$before['sold_qty'])>0.0001)csc_bad('Original stock movement cannot be verified. Review inventory first.',409);
+                $movement=$movements[0];$q=$db->prepare('SELECT id FROM lube_stock_movements WHERE branch_id=? AND product_id=? AND location_type=2 AND id>? LIMIT 1 FOR UPDATE');$q->execute([$branch,$before['product_id'],$movement['id']]);if($q->fetchColumn()||abs((float)$stock['quantity']-(float)$movement['quantity_after'])>0.0001||abs((float)$stock['average_cost']-(float)$movement['unit_cost'])>0.00005)csc_bad('Later stock movement exists. Correct this sale through an inventory review.',409);
+                $qty=erp_calc_stock_after((float)$stock['quantity'],(float)$before['sold_qty']);
+                $db->prepare('UPDATE lube_location_stock SET quantity=? WHERE branch_id=? AND product_id=? AND location_type=2')->execute([$qty,$branch,$before['product_id']]);
+                $db->prepare('INSERT INTO lube_stock_movements(branch_id,product_id,location_type,movement_date,movement_type,reference_no,quantity_delta,quantity_after,unit_cost,notes,created_by) VALUES(?,?,2,?,5,?,?,?,?,?,?)')->execute([$branch,$before['product_id'],$before['sale_date'],$before['sale_ref'].'-REV-'.$entry,$before['sold_qty'],$qty,$movement['unit_cost'],'Cashier sale line reversal',$actor]);
+                $db->prepare('DELETE FROM lube_sale_lines WHERE id=?')->execute([$entry]);
+            }else{
+                $after=csc_num($input['amount']??null,'selling rate',2,false);if((float)$after>9999999)csc_bad('Selling rate exceeds allowed maximum.');$total=erp_calc_amount_cents((float)$before['sold_qty'],(float)$after)/100;if($total>999999999999.99)csc_bad('Sale amount exceeds allowed maximum.');$taxable=erp_calc_inclusive_taxable($total,(float)$before['gst_rate']);
+                $db->prepare('UPDATE lube_sale_lines SET selling_rate=?,taxable=?,gst_amount=?,line_total=? WHERE id=?')->execute([$after,$taxable,round($total-$taxable,2),$total,$entry]);
+            }
+            // Retain empty headers for idempotency/audit; their financial value is zero.
+            $q=$db->prepare('SELECT COALESCE(SUM(taxable),0),COALESCE(SUM(gst_amount),0),COALESCE(SUM(line_total),0) FROM lube_sale_lines WHERE sale_id=?');$q->execute([$before['sale_id']]);$totals=$q->fetch(PDO::FETCH_NUM);
+            $db->prepare('UPDATE lube_sales SET taxable=?,gst_amount=?,grand_total=? WHERE id=?')->execute([...$totals,$before['sale_id']]);
+        }
+        csc_audit($access,$branch,$company,ACTION_UPDATE,['operation'=>'correct_entry','kind'=>$kind,'shift_id'=>$id,'entry_id'=>$entry,'before'=>$before,'metadata'=>$metadata,'after_value'=>$after,'deleted'=>$delete]);
+        $db->commit();json_success($delete?'Entry deleted/reversed.':'Entry updated.');
+    }
     if($op==='save_draft'){
-        $guns=csc_guns($db,$id,$branch);[$readings,$tenders,$note]=csc_inputs($input['readings']??[],$input['tenders']??[],$input['notes']??'',$guns,$methods);
+        $input=csc_header_closing_input($shift,$workingDate,$input);
+        $draftDate=$input['closing_date'];csc_require_working_date($shift,$draftDate);
+        $draftEnd=$draftDate.' '.$input['closing_time'];
+        // Draft readings can be saved before scheduled closing; final posting cannot.
+        $guns=csc_guns($db,$id,$branch,$draftEnd<=duty_now()?$draftEnd:null);[$readings,$tenders,$note]=csc_inputs($input['readings']??[],$input['tenders']??[],$input['notes']??'',$guns,$methods);
+        $tenders=csc_cash_tenders($tenders,$methods,csc_cash_received($db,$id));
         $draft=csc_saved($db,$id);$draft['readings']=$readings;$draft['tenders']=$tenders;$draft['notes']=$note;
+        if(!empty($input['closing_date'])){$draft['closing_date']=$draftDate;$draft['closing_time']=$input['closing_time']??'';if($draft['closing_date']<$shift['business_date'])csc_bad('Closing date cannot be before duty date.');/* canonical period already validated above; future end is allowed for drafts only */;}
         $draft['tender_details']=csc_tender_details($db,$input['tender_details']??$draft['tender_details']??[],$methods,$branch,$tenders);
         csc_store_draft($db,$id,$draft,$actor);$db->commit();json_success('Closing draft saved.');
     }
@@ -474,17 +1057,17 @@ try{
             $receiver=null;
             if($kind==='cash_handover'){
                 if($methodsById[$pm]['code']!=='CASH')csc_bad('Cash received by office requires the Cash payment method.');
-                $receiver=(int)($entry['received_by']??0);
-                $q=$db->prepare('SELECT id FROM employees WHERE id=? AND branch_id=? AND status=1 AND staff_type IN (1,2,3) AND id<>?');
-                $q->execute([$receiver,$branch,(int)$shift['employee_id']]);
-                if(!$q->fetchColumn())csc_bad('Select a valid receiving manager or supervisor.');
+                // Receiver is no longer mandatory; legacy clients may still supply a valid receiver.
+                if(isset($entry['received_by']) && $entry['received_by']!==''){
+                    $receiver=(int)$entry['received_by'];
+                    $q=$db->prepare('SELECT id FROM employees WHERE id=? AND branch_id=? AND status=1 AND staff_type IN (1,2,3) AND id<>?');
+                    $q->execute([$receiver,$branch,(int)$shift['employee_id']]);
+                    if(!$q->fetchColumn())csc_bad('Select a valid receiving employee.');
+                }
             }
-            $transactionDate=trim((string)($entry['transaction_date']??''));
-            if($transactionDate!==''){
-                if(!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$transactionDate) || !checkdate((int)substr($transactionDate,5,2),(int)substr($transactionDate,8,2),(int)substr($transactionDate,0,4)))csc_bad('Invalid transaction date.');
-                $nowDay=(new DateTimeImmutable('now',new DateTimeZone((string)env_value('APP_TIMEZONE','Asia/Kolkata'))))->format('Y-m-d');
-                if($transactionDate<substr((string)$shift['started_at'],0,10) || $transactionDate>$nowDay)csc_bad('Transaction date must be within the duty period.');
-            }
+            $transactionDate=csc_adjustment_date($shift,$workingDate,$entry['transaction_date']??null);
+            csc_correct_guard($db,$branch,$shift,$workingDate);
+            csc_correct_day($db,$branch,$transactionDate);
             $typeName=null;
             if($kind==='cashier_expense'){
                 $typeId=filter_var($entry['expense_type_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -492,31 +1075,35 @@ try{
                 $typeName=$types[(int)$typeId];
                 if($typeName==='' || mb_strlen($typeName)>120)csc_bad('Invalid saved expense category.');
             }
-            $prepared[]=['kind'=>$kind,'amount'=>$amount,'token'=>$token,'note'=>$note,'ref'=>$ref,'payment_method_id'=>$pm,'received_by'=>$receiver,'transaction_date'=>$transactionDate,'expense_type'=>$typeName];
+            $counts=erp_calc_cash_denominations($entry['denominations']??null,$amount);
+            if($counts!==null&&$kind!=='cash_handover')csc_bad('Denominations are supported only for cash receipts.');
+            $prepared[]=['denominations'=>$counts,'kind'=>$kind,'amount'=>$amount,'token'=>$token,'note'=>$note,'ref'=>$ref,'payment_method_id'=>$pm,'received_by'=>$receiver,'transaction_date'=>$transactionDate,'expense_type'=>$typeName];
         }
-        $insertExpense=$db->prepare('INSERT INTO expenses(branch_id,operational_day_id,expense_date,description,amount,status,employee_shift_id) VALUES(?,?,NOW(),?,?,1,?)');
+        $insertExpense=$db->prepare('INSERT INTO expenses(branch_id,operational_day_id,expense_date,description,amount,status,employee_shift_id) VALUES(?,?,?,?,?,1,?)');
         $insertPay=$db->prepare('INSERT INTO payment_allocations(expense_id,payment_method_id,amount,reference_no,reference_date,clearing_status) VALUES(?,?,?,?,?,2)');
-        $insertCash=$db->prepare('INSERT INTO employee_cash_entries(employee_shift_id,entry_type,amount,recorded_at,received_by) VALUES(?,?,?,NOW(),?)');
+        $insertCash=$db->prepare('INSERT INTO employee_cash_entries(employee_shift_id,entry_type,amount,recorded_at,received_by,denominations_json) VALUES(?,?,?,?,?,?)');
         foreach($prepared as $row){
             if($row['kind']==='cashier_expense'){
                 $description=$row['expense_type'].($row['note']!==''?' – '.$row['note']:'');
                 if(mb_strlen($description)>255)csc_bad('Expense description exceeds 255 characters.');
-                $insertExpense->execute([$branch,(int)$shift['operational_day_id'],$description,$row['amount'],$id]);
+                $dayId=csc_adjustment_day_id($db,$branch,$row['transaction_date']);
+                $insertExpense->execute([$branch,$dayId,csc_adjustment_stamp($shift,$row['transaction_date']),$description,$row['amount'],$id]);
                 $entryId=(int)$db->lastInsertId();
-                $insertPay->execute([$entryId,$row['payment_method_id'],$row['amount'],$row['ref']?:null,$shift['business_date']]);
+                $insertPay->execute([$entryId,$row['payment_method_id'],$row['amount'],$row['ref']?:null,$row['transaction_date']]);
             }else{
                 $type=['office_given'=>6,'advance_returned'=>7,'cash_handover'=>2][$row['kind']];
-                $insertCash->execute([$id,$type,$row['amount'],$row['received_by']]);$entryId=(int)$db->lastInsertId();
+                $insertCash->execute([$id,$type,$row['amount'],csc_adjustment_stamp($shift,$row['transaction_date']),$row['received_by'],$row['denominations']===null?null:json_encode($row['denominations'],JSON_THROW_ON_ERROR)]);$entryId=(int)$db->lastInsertId();
             }
             $draft['adjustments'][]=['token'=>$row['token'],'adjustment_kind'=>$row['kind'],'entry_id'=>$entryId,'amount'=>$row['amount'],
                 'payment_method_id'=>$row['payment_method_id'],'reference_no'=>$row['ref'],'notes'=>$row['note'],
-                'transaction_date'=>$row['transaction_date']?:date('Y-m-d'),'expense_type'=>$row['expense_type'],
-                'created_by'=>$actor,'created_at'=>date('Y-m-d H:i:s')];
+                'transaction_date'=>$row['transaction_date'],'expense_type'=>$row['expense_type'],
+                'created_by'=>$actor,'created_at'=>duty_now()];
         }
         if($prepared){
+            $draft['tenders']=csc_cash_tenders($draft['tenders'],$methods,csc_cash_received($db,$id));
             csc_store_draft($db,$id,$draft,$actor);
             csc_audit($access,$branch,$company,ACTION_UPDATE,['operation'=>'shift_adjustments','shift_id'=>$id,'count'=>count($prepared),
-                'types'=>array_column($prepared,'kind')]);
+                'types'=>array_column($prepared,'kind'),'transaction_dates'=>array_column($prepared,'transaction_date'),'entered_at'=>duty_now(),'denominations'=>array_column($prepared,'denominations')]);
         }
         $db->commit();json_success($prepared?count($prepared).' shift entry/entries saved.':'Entries were already saved (safe retry).',['saved'=>count($prepared)]);
     }
@@ -524,14 +1111,16 @@ try{
         $kind=(string)($input['kind']??'');$sourceId=filter_var($input['source_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if(!$sourceId||!in_array($kind,['collection','lube_sale'],true))csc_bad('Invalid source transaction.');
         if($kind==='collection'){
-            $q=$db->prepare('SELECT id,employee_shift_id FROM collections WHERE id=? AND branch_id=? AND received_by=? AND status=1 AND received_at>=? AND received_at<=NOW() FOR UPDATE');
-            $q->execute([$sourceId,$branch,(int)$shift['employee_id'],$shift['started_at']]);
+            $linkEnd=(string)($shift['shift_end_at']??'');if($linkEnd==='')csc_bad('Confirm the duty Working Date and shift before linking a collection.',409);
+            $q=$db->prepare('SELECT c.id,c.employee_shift_id FROM collections c JOIN operational_days od ON od.id=c.operational_day_id AND od.branch_id=c.branch_id WHERE c.id=? AND c.branch_id=? AND c.received_by=? AND c.status=1 AND od.business_date BETWEEN ? AND ? FOR UPDATE');
+            $q->execute([$sourceId,$branch,(int)$shift['employee_id'],$shift['business_date'],substr($linkEnd,0,10)]);
             $table='collections';
         }else{
-            $q=$db->prepare('SELECT id,employee_shift_id FROM lube_sales WHERE id=? AND branch_id=? AND created_by=? AND created_at>=? AND created_at<=NOW() FOR UPDATE');
-            $q->execute([$sourceId,$branch,$actor,$shift['started_at']]);$table='lube_sales';
+            $linkEnd=(string)($shift['shift_end_at']??'');if($linkEnd==='')csc_bad('Confirm the duty Working Date and shift before linking a lube sale.',409);
+            $q=$db->prepare('SELECT id,employee_shift_id FROM lube_sales WHERE id=? AND branch_id=? AND created_by=? AND sale_date BETWEEN ? AND ? FOR UPDATE');
+            $q->execute([$sourceId,$branch,$actor,$shift['business_date'],substr($linkEnd,0,10)]);$table='lube_sales';
         }
-        $source=$q->fetch(PDO::FETCH_ASSOC);if(!$source)csc_bad('This transaction is not eligible for this shift.',409);
+        $source=$q->fetch(PDO::FETCH_ASSOC);if(!$source)csc_bad(ucfirst(str_replace('_',' ',$kind)).' #'.$sourceId.' is not eligible for duty #'.$id.' ('.$shift['business_date'].'). Check its branch, Working Date, cashier or source ownership and posting status.',409);
         if($source['employee_shift_id']!==null){
             if((int)$source['employee_shift_id']!==$id)csc_bad('Transaction already belongs to another shift.',409);
             $db->commit();json_success('Transaction already linked.');
@@ -542,47 +1131,58 @@ try{
         $db->commit();json_success('Transaction linked to this duty.');
     }
     if($op==='finalize'){
-        $guns=csc_guns($db,$id,$branch);if(!$guns)csc_bad('No assigned guns.');
+        $input=csc_header_closing_input($shift,$workingDate,$input);
+        $closingDate=csc_duty_date($input['closing_date']??substr((string)($shift['shift_end_at']??$shift['started_at']),0,10));
+        csc_require_working_date($shift,$closingDate);
+        $endStamp=csc_closing_stamp($closingDate,$input,$shift);
+        $lockDays=$db->prepare('SELECT business_date FROM operational_days WHERE branch_id=? AND business_date BETWEEN ? AND ? AND status<>1 LIMIT 1 FOR UPDATE');
+        $lockDays->execute([$branch,$shift['business_date'],$closingDate]);if($lockDays->fetchColumn())csc_bad('A business day within the duty period is locked. Reopen it before closing.',409);
+        $guns=csc_guns($db,$id,$branch,$endStamp);if(!$guns)csc_bad('No assigned guns.');
+        csc_check_end_activity($db,$branch,$shift,$endStamp);
         foreach($guns as $gun)if(!$gun['active'])csc_bad('One gun is already handed over. Refresh.',409);
         [$readings,$tenders,$note]=csc_inputs($input['readings']??[],$input['tenders']??[],$input['notes']??'',$guns,$methods);
         $fuel=csc_fuel($guns,$readings,true);if($fuel['errors'])csc_bad(implode(' ',$fuel['errors']),409);
+        csc_check_period_and_meters($db,$branch,$shift,$endStamp,$readings);
+        foreach($fuel['rows'] as $line)$readings[$line['assignment_id']]['testing_allocations']=$line['testing_allocations'];
         $shift['branch_id']=$branch;$money=csc_finances($db,$shift,$guns);
-        $expected=round($fuel['total']-$money['credit_issued']+$money['lube_sales']+$money['credit_collections']+$money['adjustment_sums']['office_given']-$money['adjustment_sums']['cashier_expense']-$money['adjustment_sums']['advance_returned'],2);
+        csc_check_adjustment_dates($money,$shift,$closingDate);
+        csc_correct_guard($db,$branch,$shift,$closingDate);
+        $expected=erp_calc_cashier_expected((float)$fuel['total'],$money);
         if($expected<-0.01)csc_bad('Accountable amount is negative. Check transaction links and readings.',409);
+        $tenders=csc_cash_tenders($tenders,$methods,$money['cash_handovers']);
         if(!$tenders)csc_bad('Enter the actual amounts received per payment method.');
-        $declared=round(array_sum(array_map('floatval',$tenders)),2);
-        $cashDeclared=0.;$byMethod=array_column($methods,null,'id');foreach($tenders as $methodId=>$value){if(($byMethod[$methodId]['code']??'')==='CASH')$cashDeclared+=(float)$value;}
-        if($money['cash_handovers']>$cashDeclared+0.01)csc_bad('Cash handed over exceeds declared cash. Cash declaration includes handovers.',409);
-        $difference=round($declared-$expected,2);
+        $declared=erp_calc_cashier_declared($tenders);
+        $difference=erp_calc_cashier_difference($declared,$expected);
         if(abs($difference)>0.009 && ($input['confirm_difference']??false)!==true)csc_bad('Shortage or excess needs explicit confirmation.',409);
         $last=$db->prepare('SELECT meter_value FROM gun_readings WHERE assignment_id=? AND reading_type=4 ORDER BY read_at DESC,id DESC LIMIT 1');
-        $update=$db->prepare('UPDATE gun_assignments SET closing_meter_value=?,ended_at=NOW(),status=2 WHERE id=? AND status=1 AND ended_at IS NULL');
+        $update=$db->prepare('UPDATE gun_assignments SET closing_meter_value=?,ended_at=?,status=2 WHERE id=? AND status=1 AND ended_at IS NULL');
         foreach($guns as $gun){
             $value=$readings[$gun['assignment_id']]['closing'];$last->execute([$gun['assignment_id']]);$boundary=$last->fetchColumn();
             if($boundary!==false && (float)$value+0.00001<(float)$boundary)csc_bad($gun['name'].' closing is below the latest rate-change reading.',409);
-            $update->execute([$value,$gun['assignment_id']]);if($update->rowCount()!==1)csc_bad('Gun assignment changed. Refresh.',409);
+            $update->execute([$value,$endStamp,$gun['assignment_id']]);if($update->rowCount()!==1)csc_bad('Gun assignment changed. Refresh.',409);
         }
-        $end=$db->prepare('UPDATE employee_shifts SET status=2,ended_at=NOW() WHERE id=? AND status=1 AND ended_at IS NULL');$end->execute([$id]);
+        $end=$db->prepare('UPDATE employee_shifts SET status=2,ended_at=? WHERE id=? AND status=1 AND ended_at IS NULL');$end->execute([$endStamp,$id]);
         if($end->rowCount()!==1)csc_bad('Shift changed. Refresh.',409);
         $draft=csc_saved($db,$id);$draft['readings']=$readings;$draft['tenders']=$tenders;$draft['notes']=$note;
         $draft['tender_details']=csc_tender_details($db,$input['tender_details']??$draft['tender_details']??[],$methods,$branch,$tenders);
+        $draft['closing_date']=$closingDate;$draft['closing_time']=substr($endStamp,11,8);$draft['actual_ended_at']=$endStamp;
         $draft['summary']=['fuel'=>$fuel,'financial'=>$money,'expected'=>$expected,'declared'=>$declared,'difference'=>$difference];
         csc_store_draft($db,$id,$draft,$actor);
         $byId=array_column($methods,null,'id');
-        $insert=$db->prepare('INSERT INTO employee_cash_entries(employee_shift_id,entry_type,amount,recorded_at,received_by) VALUES(?,?,?,NOW(),NULL)');
+        $insert=$db->prepare('INSERT INTO employee_cash_entries(employee_shift_id,entry_type,amount,recorded_at,received_by) VALUES(?,?,?,?,NULL)');
         foreach($tenders as $methodId=>$amount){if((float)$amount<=0)continue;
             $code=$byId[$methodId]['code']??'OTHER';$entryType=match($code){'CASH'=>1,'UPI'=>3,'CARD'=>4,default=>5};
-            $insert->execute([$id,$entryType,$amount]);
+            $insert->execute([$id,$entryType,$amount,$endStamp]);
         }
         $q=$db->prepare('UPDATE cashier_shift_closings SET status=2,closing_json=?,expected_amount=?,declared_amount=?,difference_amount=?,notes=?,closed_by=?,closed_at=NOW(),updated_by=? WHERE shift_id=? AND status=1');
         $q->execute([json_encode($draft,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$expected,$declared,$difference,$note,$actor,$actor,$id]);
         if($q->rowCount()!==1)csc_bad('Closing was already submitted.',409);
-        csc_audit($access,$branch,$company,ACTION_FINALIZE,['operation'=>'reconciled_close','shift_id'=>$id,'expected'=>$expected,'declared'=>$declared,'difference'=>$difference]);
+        csc_audit($access,$branch,$company,ACTION_FINALIZE,['operation'=>'reconciled_close','shift_id'=>$id,'actual_ended_at'=>$endStamp,'entered_at'=>duty_now(),'expected'=>$expected,'declared'=>$declared,'difference'=>$difference]);
         $db->commit();json_success('Cashier shift reconciled and closed.',['expected'=>$expected,'declared'=>$declared,'difference'=>$difference]);
     }
     csc_bad('Unknown operation.');
 
 }catch(Throwable $e){if(isset($db)&&$db instanceof PDO&&$db->inTransaction())$db->rollBack();
     if($e instanceof RuntimeException && $e->getCode()>=400 && $e->getCode()<600)json_error($e->getMessage(),(int)$e->getCode());
-    error_log('Cashier Shift Closing: '.$e->getMessage());json_error('Shift closing failed. Check server logs and database migration.',500);
+    $ticket=bin2hex(random_bytes(6));error_log('[Shift closing '.$ticket.'] '.$e->getMessage().' in '.$e->getFile().':'.$e->getLine());json_error('Shift closing server error (api/cashier-shift-closing.php). Reference: '.$ticket.'. Contact support with this reference.',500);
 }

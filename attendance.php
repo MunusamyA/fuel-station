@@ -55,7 +55,7 @@ $headScripts = [
       <div class="card mb-3"><div class="card-body">
         <div class="row row-cols-1 row-cols-md-2 g-3 align-items-end">
           <div class="col"><div class="field mb-0"><label for="attendanceDate" class="form-label">Attendance Date</label>
-            <input type="date" id="attendanceDate" class="form-control" value="<?php echo web_h(date('Y-m-d')); ?>"></div></div>
+            <input type="date" id="attendanceDate" class="form-control" data-working-date-default="day" value="<?php echo web_h(date('Y-m-d')); ?>"></div></div>
           <div class="col"><div class="field mb-0"><label for="attendanceSearch" class="form-label">Search Employee</label>
             <input id="attendanceSearch" type="search" class="form-control" autocomplete="off" placeholder="Employee name or code..."></div></div>
         </div>
@@ -90,8 +90,8 @@ $headScripts = [
 
       <div id="attendanceReportPanel" class="card table-card" hidden style="display:none">
         <div class="card-header d-block"><div class="row row-cols-1 row-cols-md-3 row-cols-xl-4 g-2 align-items-end">
-          <div class="col"><div class="field mb-0"><label class="form-label" for="reportFrom">From Date</label><input type="date" id="reportFrom" class="form-control" value="<?php echo web_h(date('Y-m-01')); ?>"></div></div>
-          <div class="col"><div class="field mb-0"><label class="form-label" for="reportTo">To Date</label><input type="date" id="reportTo" class="form-control" value="<?php echo web_h(date('Y-m-d')); ?>"></div></div>
+          <div class="col"><div class="field mb-0"><label class="form-label" for="reportFrom">From Date</label><input type="date" id="reportFrom" class="form-control" data-working-date-default="month" value="<?php echo web_h(date('Y-m-01')); ?>"></div></div>
+          <div class="col"><div class="field mb-0"><label class="form-label" for="reportTo">To Date</label><input type="date" id="reportTo" class="form-control" data-working-date-default="day" value="<?php echo web_h(date('Y-m-d')); ?>"></div></div>
           <div class="col"><div class="field mb-0"><label class="form-label" for="reportStaffType">Designation</label><select id="reportStaffType" class="form-select"><option value="">All Designations</option><option value="1">Manager</option><option value="2">Supervisor</option><option value="3">Cashier</option><option value="4">Attender</option><option value="5">Other Staff</option><option value="6">Auditor</option></select></div></div>
           <div class="col"><div class="d-flex flex-wrap gap-2"><button type="button" id="reportApply" class="btn btn-primary"><i data-lucide="search"></i> View Report</button><button type="button" id="reportBack" class="btn btn-outline-secondary">Back</button></div></div>
         </div></div>
@@ -105,6 +105,7 @@ $headScripts = [
         var el=function(id){return document.getElementById(id);};
         var types={1:'Manager',2:'Supervisor',3:'Cashier',4:'Attender',5:'Other Staff',6:'Auditor'};
         var typeIcons={1:'user-round-cog',2:'users-round',3:'wallet-cards',4:'fuel',5:'user-round',6:'clipboard-check'};
+        AppRuntime.applyWorkingDates();
         var state={branch:'',staff:0,date:el('attendanceDate').value,allowed:[],rows:[],counts:{},dirty:false,report:false,loading:false,loaded:false};
         var dayTable=null, reportTable=null, searchTimer=null;
         function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}

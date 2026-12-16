@@ -65,6 +65,8 @@ function cl_today(): string {return (new DateTimeImmutable('now',new DateTimeZon
 function cl_options(PDO $db,int $branch,int $company,array $user): array {
     $q=$db->prepare('SELECT id,name,status FROM indent_groups WHERE branch_id=? ORDER BY name,id');$q->execute([$branch]);
     $accounts=$q->fetchAll(PDO::FETCH_ASSOC);
+    $baselines=[];if(cl_has_table($db,'credit_account_opening_balances')){$q=$db->prepare('SELECT ob.indent_group_id,ob.opening_date FROM credit_account_opening_balances ob JOIN indent_groups ig ON ig.id=ob.indent_group_id WHERE ig.branch_id=?');$q->execute([$branch]);$baselines=$q->fetchAll(PDO::FETCH_KEY_PAIR);}
+    foreach($accounts as &$account){$account['ref']=encryptReference('credit-customer',(int)$account['id']);$account['opening_date']=$baselines[$account['id']]??null;}unset($account);
     $canPay=cl_pay_access($user);
     $employees=[];$methods=[];
     if($canPay){
@@ -74,7 +76,7 @@ function cl_options(PDO $db,int $branch,int $company,array $user): array {
     }
     return ['customers'=>$accounts,'payment_enabled'=>$canPay,'employees'=>$employees,'payment_methods'=>$methods,'today'=>cl_today(),
       'slip_actions'=>cl_actions_for($user,'credit-slips.php'),
-      'opening_actions'=>cl_actions_for($user,'credit-ledger.php')];
+      'opening_actions'=>cl_actions_for($user,'credit-ledger.php'),'denomination_edit_enabled'=>$canPay&&in_array(ACTION_UPDATE,cl_actions_for($user,'credit-customers.php'),true)];
 }
 /** The baseline represents the balance at the END of its opening_date. */
 function cl_baseline(PDO $db,int $group,string $from): array {
@@ -116,7 +118,7 @@ function cl_report(PDO $db,int $branch,int $group,string $from,string $to,string
     $driverSQL=cl_has_column($db,'indent_issues','driver_name')?'ii.driver_name':"''";
     $q=$db->prepare('SELECT ii.id,ii.issue_no,ii.issued_at AS event_at,ii.quantity,ii.rate,
       CAST(ROUND(ii.quantity*ii.rate,2) AS DECIMAL(18,2)) AS amount,
-      '.$vehicleSQL.' AS vehicle_no,'.$driverSQL.' AS driver_name,COALESCE(s.document_no,\'\') AS invoice_no,ft.name AS product
+      '.$vehicleSQL.' AS vehicle_no,'.$driverSQL.' AS driver_name,COALESCE((SELECT MAX(s.document_no) FROM sales_invoice_links sil JOIN sales s ON s.id=sil.sale_id WHERE sil.indent_issue_id=ii.id AND sil.link_type=2 AND s.branch_id=ig.branch_id AND s.indent_group_id=ig.id AND s.document_type=2 AND s.status=2),\'\') AS invoice_no,ft.name AS product
       FROM indent_issues ii
       JOIN indent_customers ic ON ic.id=ii.indent_customer_id
       JOIN indent_groups ig ON ig.id=ic.indent_group_id
@@ -124,16 +126,14 @@ function cl_report(PDO $db,int $branch,int $group,string $from,string $to,string
       JOIN gun_assignments ga ON ga.id=ii.assignment_id
       JOIN fuel_guns fg ON fg.id=ga.gun_id
       JOIN fuel_types ft ON ft.id=fg.fuel_type_id
-      LEFT JOIN sales_invoice_links sil ON sil.indent_issue_id=ii.id AND sil.link_type=2
-      LEFT JOIN sales s ON s.id=sil.sale_id AND s.branch_id=ig.branch_id AND s.indent_group_id=ig.id
-         AND s.document_type=2 AND s.status=2
       WHERE ig.id=? AND ig.branch_id=? AND od.branch_id=? AND fg.branch_id=? AND ii.status=1
       AND ii.issued_at>=? AND ii.issued_at<? ORDER BY ii.issued_at,ii.id LIMIT 5001');
     $q->execute([$group,$branch,$branch,$branch,$before,$after]);$issues=$q->fetchAll(PDO::FETCH_ASSOC);
 
     // Payment modes are displayed as descriptive metadata; NEVER join raw allocation rows
     // into the receipt totals, which could count one collection more than once.
-    $paySQL="SELECT c.id,c.receipt_no,c.received_at AS event_at,c.amount,
+    $paySQL="SELECT c.id,c.receipt_no,c.received_at AS event_at,c.amount,c.denominations_json,
+        (SELECT COUNT(*) FROM payment_allocations pa JOIN payment_methods pm ON pm.id=pa.payment_method_id WHERE pa.collection_id=c.id AND pm.method_code='CASH' AND pa.clearing_status IN (1,2) AND pa.amount=c.amount)=1 AND (SELECT COUNT(*) FROM payment_allocations pa WHERE pa.collection_id=c.id)=1 AS cash_only,
         COALESCE((SELECT GROUP_CONCAT(DISTINCT pm.method_name ORDER BY pm.method_name SEPARATOR ', ')
           FROM payment_allocations pa JOIN payment_methods pm ON pm.id=pa.payment_method_id WHERE pa.collection_id=c.id),'') AS payment_mode,
         COALESCE((SELECT GROUP_CONCAT(DISTINCT pa.reference_no ORDER BY pa.reference_no SEPARATOR ', ')
@@ -161,7 +161,7 @@ function cl_report(PDO $db,int $branch,int $group,string $from,string $to,string
         $reference=(string)($receipt['payment_reference']?:$receipt['receipt_no']);
         $payments[]=['id'=>(int)$receipt['id'],'date'=>substr((string)$receipt['event_at'],0,10),
           'receipt_no'=>(string)$receipt['receipt_no'],'reference'=>$reference,'amount'=>cl_money($amount),
-          'payment_mode'=>(string)$receipt['payment_mode']];
+          'payment_mode'=>(string)$receipt['payment_mode'],'denominations'=>json_decode((string)$receipt['denominations_json'],true),'cash_only'=>(bool)$receipt['cash_only']];
         $events[]=['event_at'=>$receipt['event_at'],'id'=>(int)$receipt['id'],'kind'=>'payment','slip_no'=>'',
           'invoice_no'=>'','slip_id'=>0,
           'product'=>'','driver_name'=>'','vehicle_no'=>'','quantity'=>'','rate'=>'',
@@ -198,7 +198,7 @@ function cl_report(PDO $db,int $branch,int $group,string $from,string $to,string
     });
     $running=$opening;$rows=[];
     foreach($events as $event){
-        $running+=$event['debit']-$event['credit'];
+        $running=erp_calc_balance_cents($running,$event['debit'],$event['credit']);
         $rows[]=['date'=>substr((string)$event['event_at'],0,10),'time'=>substr((string)$event['event_at'],11,5),
           'kind'=>$event['kind'],'slip_no'=>$event['slip_no'],'slip_id'=>(int)($event['slip_id']??0),
           'driver_name'=>$event['driver_name'],
@@ -228,7 +228,7 @@ function cl_slip(PDO $db,int $branch,int $issueId,bool $lock=false): array {
         '.$optional('vehicle_no','vehicle_no').','.$optional('driver_name','driver_name').',
         '.$optional('notes','notes').','.$optional('terminal_bill_no','terminal_bill_no').',
         ii.indent_customer_id,ic.name AS beneficiary,ig.id AS group_id,ig.name AS customer_name,
-        od.business_date,od.status AS day_status,ga.status AS assignment_status,ga.ended_at,
+        od.id AS day_id,od.business_date,od.status AS day_status,ga.status AS assignment_status,ga.ended_at,es.id AS shift_id,
         es.status AS shift_status,ft.name AS fuel_name,ft.id AS fuel_type_id
         FROM indent_issues ii JOIN indent_customers ic ON ic.id=ii.indent_customer_id
         JOIN indent_groups ig ON ig.id=ic.indent_group_id
@@ -239,19 +239,22 @@ function cl_slip(PDO $db,int $branch,int $issueId,bool $lock=false): array {
         WHERE ii.id=? AND ig.branch_id=? AND od.branch_id=? AND fg.branch_id=?'.($lock?' FOR UPDATE':'');
     $q=$db->prepare($sql);$q->execute([$issueId,$branch,$branch,$branch]);
     $r=$q->fetch(PDO::FETCH_ASSOC);if(!$r)cl_fail('Credit slip not found for this branch.',404);
-    $r['amount']=cl_money((int)round((float)$r['quantity']*(float)$r['rate']*100));
+    $r['amount']=cl_money(erp_calc_amount_cents((float)$r['quantity'],(float)$r['rate']));
     $q=$db->prepare('SELECT COUNT(*) FROM sales_invoice_links sil JOIN sales s ON s.id=sil.sale_id
-         WHERE sil.indent_issue_id=? AND sil.link_type=2 AND s.branch_id=? AND s.status=2');
+         WHERE sil.indent_issue_id=? AND sil.link_type=2 AND s.branch_id=?');
     $q->execute([$issueId,$branch]);$r['final_invoice_linked']=(int)$q->fetchColumn()>0;
     $hasSlipColumn=cl_has_column($db,'collections','indent_issue_id');
     $r['has_receipt']=false;
     if($hasSlipColumn){$q=$db->prepare('SELECT COUNT(*) FROM collections WHERE indent_issue_id=? AND branch_id=? AND status=1');
         $q->execute([$issueId,$branch]);$r['has_receipt']=(int)$q->fetchColumn()>0;}
-    $r['can_correct']=(int)$r['status']===1 && (int)$r['day_status']===1 &&
-        $r['business_date']===cl_today() && (int)$r['assignment_status']===1 &&
+    $q=$db->prepare('SELECT COUNT(*) FROM day_closings WHERE operational_day_id=? AND status=1');$q->execute([$r['day_id']]);$locked=(int)$q->fetchColumn()>0;
+    $q=$db->prepare('SELECT COUNT(*) FROM cashier_shift_closings WHERE shift_id=? AND status=2');$q->execute([$r['shift_id']]);$finalized=(int)$q->fetchColumn()>0;
+    $baselineLocked=false;if(cl_has_table($db,'credit_account_opening_balances')){$q=$db->prepare('SELECT opening_date FROM credit_account_opening_balances WHERE indent_group_id=?');$q->execute([$r['group_id']]);$baseline=$q->fetchColumn();$baselineLocked=$baseline!==false&&$r['business_date']<=$baseline;}
+    $r['can_correct']=(int)$r['status']===1 && (int)$r['day_status']===1 && !$locked && !$finalized && !$baselineLocked &&
+        $r['business_date']<=cl_today() && (int)$r['assignment_status']===1 &&
         $r['ended_at']===null && (int)$r['shift_status']===1 &&
         !$r['final_invoice_linked'] && !$r['has_receipt'];
-    $fields=[$r['issue_no'],$r['vehicle_no'],$r['driver_name'],$r['notes'],$r['terminal_bill_no'],$r['status']];
+    $fields=[$r['issue_no'],$r['vehicle_no'],$r['driver_name'],$r['notes'],$r['terminal_bill_no'],$r['status'],$r['quantity'],$r['rate']];
     $r['snapshot']=hash('sha256',json_encode($fields,JSON_UNESCAPED_UNICODE));
     return $r;
 }
@@ -309,10 +312,40 @@ function cl_save_opening(PDO $db,int $branch,int $company,array $data,array $use
       'record_id'=>$group,'old_data'=>$old?:null,'new_data'=>['operation'=>'opening','date'=>$date,'amount'=>cl_money($cents),'side'=>$side]]);
     json_success('Opening balance saved.',['group_id'=>$group,'opening_date'=>$date]);
 }
+function cl_current_balance(PDO $db,int $branch,int $group): int {
+    $base=0;$after='1000-01-01 00:00:00';
+    if(cl_has_table($db,'credit_account_opening_balances')){$q=$db->prepare('SELECT opening_date,opening_amount,balance_side FROM credit_account_opening_balances WHERE indent_group_id=?');$q->execute([$group]);$r=$q->fetch(PDO::FETCH_ASSOC);if($r){$base=cl_cents((string)$r['opening_amount'])*((int)$r['balance_side']===2?-1:1);$after=(new DateTimeImmutable($r['opening_date']))->modify('+1 day')->format('Y-m-d').' 00:00:00';}}
+    $q=$db->prepare('SELECT CAST(COALESCE(SUM(ROUND(ii.quantity*ii.rate,2)),0) AS DECIMAL(18,2)) FROM indent_issues ii JOIN indent_customers ic ON ic.id=ii.indent_customer_id JOIN operational_days od ON od.id=ii.operational_day_id WHERE ic.indent_group_id=? AND od.branch_id=? AND ii.status=1 AND ii.issued_at>=?');$q->execute([$group,$branch,$after]);$debit=cl_cents((string)$q->fetchColumn());
+    $q=$db->prepare('SELECT CAST(COALESCE(SUM(amount),0) AS DECIMAL(18,2)) FROM collections WHERE indent_group_id=? AND branch_id=? AND status=1 AND received_at>=?'.(cl_has_column($db,'collections','temporary_credit_id')?' AND temporary_credit_id IS NULL':''));$q->execute([$group,$branch,$after]);return erp_calc_balance_cents($base,$debit,cl_cents((string)$q->fetchColumn()));
+}
+function cl_attachment_info(PDO $db,int $id): ?array {
+    if(!cl_has_table($db,'credit_slip_attachments'))return null;
+    $q=$db->prepare('SELECT file_name,mime_type,file_size,updated_at FROM credit_slip_attachments WHERE indent_issue_id=?');$q->execute([$id]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
+}
+function cl_attachment_upload(PDO $db,int $branch,int $company,array $data,array $user,array $menu): never {
+    if(!cl_has_table($db,'credit_slip_attachments'))cl_fail('Import the credit slip attachments SQL migration first.',409);
+    $id=cl_id($data['slip_id']??null);$file=$_FILES['attachment']??null;
+    if(!is_array($file)||($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK||!is_uploaded_file($file['tmp_name']??''))cl_fail('Select a valid attachment (PDF, JPG or PNG).');
+    $size=filesize($file['tmp_name']);if(!$size||$size>2097152)cl_fail('Attachment must be between 1 byte and 2 MB.');
+    $mime=(new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);$ext=match($mime){'application/pdf'=>'pdf','image/jpeg'=>'jpg','image/png'=>'png',default=>null};if(!$ext)cl_fail('Only PDF, JPG and PNG files are allowed.');
+    $name=trim(preg_replace('/[^a-zA-Z0-9_. -]/','_',basename((string)$file['name']))??'');$name=substr(pathinfo($name,PATHINFO_FILENAME),0,120).'.'.$ext;
+    $bytes=file_get_contents($file['tmp_name']);if($bytes===false||strlen($bytes)!==$size)cl_fail('Unable to read attachment.');
+    $db->beginTransaction();try{$slip=cl_slip($db,$branch,$id,true);if((int)$slip['status']!==1)cl_fail('Cannot attach a file to a cancelled slip.',409);$old=cl_attachment_info($db,$id);
+        $q=$db->prepare('INSERT INTO credit_slip_attachments(indent_issue_id,file_name,mime_type,file_size,file_data,updated_by) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE file_name=VALUES(file_name),mime_type=VALUES(mime_type),file_size=VALUES(file_size),file_data=VALUES(file_data),updated_by=VALUES(updated_by),updated_at=CURRENT_TIMESTAMP');$q->execute([$id,$name,$mime,$size,$bytes,(int)$user['id']]);
+        audit_log((int)$user['id'],ACTION_UPDATE,['company_id'=>$company,'branch_id'=>$branch,'menu_id'=>(int)$menu['id'],'record_id'=>$id,'old_data'=>$old,'new_data'=>['operation'=>'slip_attachment','file_name'=>$name,'file_size'=>$size]]);$db->commit();
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    json_success('Credit slip attachment saved.',cl_attachment_info($db,$id)??[]);exit;
+}
+function cl_attachment_download(PDO $db,int $branch,int $id): never {
+    cl_slip($db,$branch,$id);if(!cl_has_table($db,'credit_slip_attachments'))cl_fail('No slip attachment is available.',404);
+    $q=$db->prepare('SELECT file_name,file_data FROM credit_slip_attachments WHERE indent_issue_id=?');$q->execute([$id]);$r=$q->fetch(PDO::FETCH_ASSOC);if(!$r)cl_fail('No slip attachment is available.',404);
+    while(ob_get_level()>0)ob_end_clean();header('Content-Type: application/octet-stream');header('Content-Disposition: attachment; filename="'.preg_replace('/[^a-zA-Z0-9_. -]/','_', $r['file_name']).'"');header('X-Content-Type-Options: nosniff');header('Cache-Control: private, no-store');echo $r['file_data'];exit;
+}
 function cl_modify_slip(PDO $db,int $branch,int $company,array $data,array $user,array $menu,bool $cancel): never {
     $id=cl_id($data['slip_id']??null);
     $db->beginTransaction();
     try{
+        $branchLock=$db->prepare('SELECT id FROM branches WHERE id=? FOR UPDATE');$branchLock->execute([$branch]);
         $r=cl_slip($db,$branch,$id,true);
         if(!$r['can_correct'])cl_fail('This posted slip cannot be changed after a payment, finalized invoice, duty close, or business-day close.',409);
         $snapshot=(string)($data['snapshot']??'');
@@ -332,15 +365,20 @@ function cl_modify_slip(PDO $db,int $branch,int $company,array $data,array $user
             $driver=cl_clean($data['driver_name']??'','Driver name',150);
             $notes=cl_clean($data['notes']??'','Notes',255);
             $terminal=cl_clean($data['terminal_bill_no']??'','Terminal bill number',80);
-            $q=$db->prepare('UPDATE indent_issues SET issue_no=?,vehicle_no=?,driver_name=?,notes=?,terminal_bill_no=? WHERE id=? AND status=1');
-            $q->execute([$issue,$vehicle?:null,$driver?:null,$notes?:null,$terminal?:null,$id]);
-            $after=['issue_no'=>$issue,'vehicle_no'=>$vehicle,'driver_name'=>$driver,'notes'=>$notes,'terminal_bill_no'=>$terminal];$action=ACTION_UPDATE;
+            $qty=trim((string)($data['quantity']??$r['quantity']));if(!preg_match('/^\d{1,5}(?:\.\d{1,3})?$/D',$qty)||(float)$qty<=0)cl_fail('Enter a positive quantity with up to 3 decimal places.');
+            $qty=number_format((float)$qty,3,'.','');$newAmount=erp_calc_amount_cents((float)$qty,(float)$r['rate']);if($newAmount<1)cl_fail('Slip amount must be positive.');
+            if(isset($data['expected_amount'])&&cl_cents((string)$data['expected_amount'])!==$newAmount)cl_fail('Amount does not match quantity and saved fuel rate. Review the amount.',409);
+            $account=cl_account($db,$branch,(int)$r['group_id']);$oldAmount=cl_cents((string)$r['amount']);$limit=cl_cents((string)$account['credit_limit']);
+            if($newAmount>$oldAmount&&$limit>0&&cl_current_balance($db,$branch,(int)$r['group_id'])+$newAmount-$oldAmount>$limit)cl_fail('This change would exceed the customer credit limit.',409);
+            $q=$db->prepare('UPDATE indent_issues SET issue_no=?,vehicle_no=?,driver_name=?,notes=?,terminal_bill_no=?,quantity=? WHERE id=? AND status=1');
+            $q->execute([$issue,$vehicle?:null,$driver?:null,$notes?:null,$terminal?:null,$qty,$id]);
+            $after=['issue_no'=>$issue,'vehicle_no'=>$vehicle,'driver_name'=>$driver,'notes'=>$notes,'terminal_bill_no'=>$terminal,'quantity'=>$qty,'amount'=>cl_money($newAmount)];$action=ACTION_UPDATE;
         }
         $db->commit();
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     audit_log((int)$user['id'],$action,['company_id'=>$company,'branch_id'=>$branch,'menu_id'=>(int)$menu['id'],
       'record_id'=>$id,'old_data'=>['issue_no'=>$r['issue_no'],'vehicle_no'=>$r['vehicle_no'],'driver_name'=>$r['driver_name'],
-       'notes'=>$r['notes'],'terminal_bill_no'=>$r['terminal_bill_no'],'status'=>$r['status']], 'new_data'=>$after]);
+       'notes'=>$r['notes'],'terminal_bill_no'=>$r['terminal_bill_no'],'status'=>$r['status'],'quantity'=>$r['quantity'],'amount'=>$r['amount']], 'new_data'=>$after]);
     json_success($cancel?'Credit slip cancelled (history retained).':'Credit slip details updated.',['id'=>$id]);
 }
 
@@ -350,11 +388,12 @@ try {
     if(!in_array($method,['GET','POST'],true))cl_fail('Unsupported method.',405);
     if($method==='POST'){
         $needed=match($operation){'save_opening'=>ACTION_VIEW,'update_slip'=>ACTION_UPDATE,
-            'cancel_slip'=>ACTION_DELETE,default=>0};
+            'cancel_slip'=>ACTION_DELETE,'upload_attachment'=>ACTION_UPDATE,default=>0};
         if(!$needed)cl_fail('Unsupported ledger operation.',422);
         require_permission('credit-ledger.php',ACTION_VIEW);
         $access=require_permission($operation==='save_opening'?'credit-ledger.php':'credit-slips.php',$needed);
         $db=db();[$branch,$company]=cl_branch($db,$access['user']);
+        if($operation==='upload_attachment')cl_attachment_upload($db,$branch,$company,$data,$access['user'],$access['menu']);
         if($operation==='save_opening')cl_save_opening($db,$branch,$company,$data,$access['user'],$access['menu']);
         cl_modify_slip($db,$branch,$company,$data,$access['user'],$access['menu'],$operation==='cancel_slip');
     }
@@ -366,10 +405,12 @@ try {
         $group=cl_id($_GET['group_id']??null);
         json_success('Opening balance details loaded.',cl_opening($db,$branch,$group));
     }
+    if($view==='attachment'){require_permission('credit-slips.php',ACTION_VIEW);cl_attachment_download($db,$branch,cl_id($_GET['slip_id']??null));}
     if($view==='slip'){
         $issue=cl_id($_GET['slip_id']??null);
         $slip=cl_slip($db,$branch,$issue,false);
         $slip['allowed_actions']=cl_actions_for($access['user'],'credit-slips.php');
+        $slip['attachment_enabled']=cl_has_table($db,'credit_slip_attachments');$slip['attachment']=cl_attachment_info($db,$issue);
         json_success('Credit slip details loaded.',$slip);
     }
     if($view==='report'){

@@ -24,7 +24,7 @@ function sl_amount($raw): string {
     if (!preg_match('/^(?:0|[1-9][0-9]{0,10})(?:\.[0-9]{1,2})?$/D',$value) || (float)$value<=0 || (float)$value>99999999999) json_error('Enter a valid positive amount (maximum 2 decimal places).',422);
     return number_format((float)$value,2,'.','');
 }
-function sl_cents($amount): int { return (int) round(((float)$amount)*100); }
+function sl_cents($amount): int { return erp_calc_cents((float)$amount); }
 function sl_ref(int $id): string { return encryptReference('employee',$id); }
 function sl_id($ref): int {
     try { $id=(int)decryptReference((string)$ref,'employee'); if ($id>0) return $id; }
@@ -106,7 +106,7 @@ function sl_report(PDO $pdo,int $branch,string $from,string $to,int $employee=0)
         'taken'=>0,'returned'=>0,'settled'=>0,'waived'=>0,'balance'=>$starting/100,'is_boundary'=>true]];
     $stats=['opening'=>$starting/100,'taken'=>0,'returned'=>0,'settled'=>0,'waived'=>0,'closing'=>0,'transactions'=>$rowCount];
     foreach($s->fetchAll(PDO::FETCH_ASSOC) as $r){
-        $type=(int)$r['entry_type'];$amount=sl_cents($r['amount']);$delta=sl_delta_cents($r);$balance+=$delta;
+        $type=(int)$r['entry_type'];$amount=sl_cents($r['amount']);$delta=sl_delta_cents($r);$balance=erp_calc_balance_cents($balance,$delta,0);
         $label=$types[$type]??'Ledger Entry';
         if ($type===1) $label.=((int)$r['opening_side']===2?' · Excess (−)':' · Due (+)');
         if ($r['payment_mode']) $label.=' · '.$r['payment_mode'];

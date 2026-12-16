@@ -106,7 +106,7 @@ function oer_report(PDO $db,int $branch,string $from,string $to,string $kind,int
     $q=$db->prepare($sql);$q->execute($params);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
     if(count($rows)>2000)oer_fail('Too many records. Choose a shorter date range.',409);
     $total=0;
-    foreach($rows as &$r){$r['id']=(int)$r['id'];$r['status']=(int)$r['status'];$r['amount']=(float)$r['amount'];if($r['status']===1)$total+=(int)round($r['amount']*100);}unset($r);
+    foreach($rows as &$r){$r['id']=(int)$r['id'];$r['status']=(int)$r['status'];$r['amount']=(float)$r['amount'];if($r['status']===1)$total+=erp_calc_cents($r['amount']);}unset($r);
     return ['rows'=>$rows,'total'=>round($total/100,2)];
 }
 

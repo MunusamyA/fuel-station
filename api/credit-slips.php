@@ -2,6 +2,12 @@
 /** Fuel Station ERP | Credits Sales > Credit Slips, phases 1-3. */
 declare(strict_types=1);
 require_once dirname(__DIR__) . '/include/bootstrap.php';
+/** Local duty-period helpers using the existing working date and shift master. */
+function duty_shift_end_sql(string $alias='es'): string {
+    if(!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/D',$alias)) throw new InvalidArgumentException('Invalid SQL alias');
+    $end='TIMESTAMP(DATE_ADD(dp_od.business_date, INTERVAL (dp_ws.end_time <= dp_ws.start_time) DAY), dp_ws.end_time)';
+    return '(SELECT '.$end.' FROM operational_days dp_od JOIN work_shifts dp_ws ON dp_ws.id='.$alias.'.work_shift_id AND dp_ws.branch_id=dp_od.branch_id WHERE dp_od.id='.$alias.'.operational_day_id AND dp_ws.start_time IS NOT NULL AND dp_ws.end_time IS NOT NULL AND dp_ws.end_time<>dp_ws.start_time AND '.$end.' > '.$alias.'.started_at AND DATE('.$alias.'.started_at)=dp_od.business_date)';
+}
 
 function cs_fail(string $message, int $http = 422): never { throw new RuntimeException($message, $http); }
 function cs_today(): string { return (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d'); }
@@ -55,28 +61,56 @@ function cs_verify(PDO $db): void {
     foreach(['vehicle_no','driver_name','notes','is_personal'] as $col) if(!cs_column($db,'indent_issues',$col)) cs_fail('Import sql/2026_11_17_credit_slips_phase_1_3.sql before using Credit Slips.',409);
     if (!cs_column($db,'collections','indent_issue_id')) cs_fail('Credit Slips collection link migration is missing.',409);
 }
-function cs_options(PDO $db,int $branch,int $company): array {
+function cs_business_stamp(string $date): string {return $date===cs_today()?cs_now():$date.' 23:59:59';}
+/** Resolve the closing-page duty; do not accept an arbitrary cashier or another branch. */
+function cs_closing_context(PDO $db,int $branch,string $date,string $ref,bool $write=false): array {
+    require_permission('cashiers-on-duty.php',$write?ACTION_UPDATE:ACTION_VIEW);
+    $id=decryptReference($ref,'employee-shift');
+    $q=$db->prepare('SELECT es.id,es.started_at,es.ended_at,'.duty_shift_end_sql('es').' AS shift_end_at,es.status,es.operational_day_id,od.business_date,od.status AS day_status FROM employee_shifts es JOIN operational_days od ON od.id=es.operational_day_id WHERE es.id=? AND od.branch_id=?'.($write?' FOR UPDATE':''));
+    $q->execute([$id,$branch]);$d=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$d||(int)$d['status']!==1||$d['ended_at']!==null||(int)$d['day_status']!==1)cs_fail('Select an open cashier duty in this branch.',409);
+    if($d['shift_end_at']!==null && $date>substr($d['shift_end_at'],0,10))cs_fail('Selected Working Date '.$date.' is after duty #'.$id.' configured shift closing '.$d['shift_end_at'].'. Correct the duty period first.',409);
+    if($date<max($d['business_date'],substr($d['started_at'],0,10)))cs_fail('Working Date cannot be before the duty starts.',409);
+    $q=$db->prepare('SELECT od.id FROM operational_days od LEFT JOIN day_closings dc ON dc.operational_day_id=od.id AND dc.status=1 WHERE od.branch_id=? AND od.business_date BETWEEN ? AND ? AND (od.status<>1 OR dc.id IS NOT NULL) LIMIT 1'.($write?' FOR UPDATE':''));
+    $q->execute([$branch,$d['business_date'],$date]);if($q->fetchColumn())cs_fail('A business day within this duty is locked.',409);
+    $q=$db->prepare('SELECT status FROM cashier_shift_closings WHERE shift_id=?'.($write?' FOR UPDATE':''));$q->execute([$id]);if((int)$q->fetchColumn()===2)cs_fail('This duty is already finalized.',409);
+    return $d;
+}
+/** A date-only slip is safe only if one price applies throughout its possible time interval. */
+function cs_closing_rate(PDO $db,int $branch,int $fuel,string $from,string $at): ?string {
+    $q=$db->prepare('SELECT rate FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at<=? ORDER BY effective_at DESC,id DESC LIMIT 1');
+    $q->execute([$branch,$fuel,$from]);$start=$q->fetchColumn();
+    $q=$db->prepare('SELECT DISTINCT rate FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at>? AND effective_at<=?');$q->execute([$branch,$fuel,$from,$at]);
+    $rates=$q->fetchAll(PDO::FETCH_COLUMN);if($start!==false)$rates[]=$start;
+    $rates=array_unique(array_map(static fn($v)=>number_format((float)$v,3,'.',''),$rates));
+    if(count($rates)>1)cs_fail('Multiple rates apply to this gun on the selected date. Use a verified time-specific credit slip entry.',409);
+    if(!$rates)return null; // A single configured rate on this business date also supports delayed daily-rate entry.
+    $rate=reset($rates);return (float)$rate>0?$rate:null;
+}
+function cs_options(PDO $db,int $branch,int $company,?string $date=null,?array $duty=null): array {
+    $date=cs_valid_date($date??cs_today());
     $q=$db->prepare('SELECT id,name,status,credit_limit FROM indent_groups WHERE branch_id=? ORDER BY name,id');$q->execute([$branch]);$groups=$q->fetchAll(PDO::FETCH_ASSOC);
     $q=$db->prepare('SELECT ic.id,ic.name,ic.vehicle_no,ic.indent_group_id,ig.name AS group_name,ic.status
       FROM indent_customers ic JOIN indent_groups ig ON ig.id=ic.indent_group_id WHERE ig.branch_id=? ORDER BY ig.name,ic.name,ic.id');$q->execute([$branch]);$beneficiaries=$q->fetchAll(PDO::FETCH_ASSOC);
     $q=$db->prepare('SELECT ft.id,ft.name FROM fuel_types ft WHERE ft.company_id=? AND ft.status=1 ORDER BY ft.id');$q->execute([$company]);$fuels=$q->fetchAll(PDO::FETCH_ASSOC);
-    $q=$db->prepare('SELECT ga.id,ga.gun_id,ga.started_at,es.employee_id,e.name AS employee_name,g.gun_code,g.fuel_type_id
+    $q=$db->prepare('SELECT ga.id,ga.gun_id,ga.started_at,'.duty_shift_end_sql('es').' AS shift_end_at,es.employee_id,e.name AS employee_name,g.gun_code,g.fuel_type_id
        FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id
        JOIN operational_days od ON od.id=es.operational_day_id
        JOIN employees e ON e.id=es.employee_id
        JOIN fuel_guns g ON g.id=ga.gun_id
-       WHERE od.branch_id=? AND g.branch_id=? AND od.business_date=? AND od.status=1
+       WHERE od.branch_id=? AND g.branch_id=? AND '.($duty?'es.id=?':'od.business_date=?').' AND od.status=1
        AND es.status=1 AND es.ended_at IS NULL AND ga.status=1 AND ga.ended_at IS NULL AND g.status=1
-       ORDER BY g.gun_code,ga.id');$q->execute([$branch,$branch,cs_today()]);$assignments=$q->fetchAll(PDO::FETCH_ASSOC);
+       ORDER BY g.gun_code,ga.id');$q->execute([$branch,$branch,$duty?(int)$duty['id']:$date]);$assignments=$q->fetchAll(PDO::FETCH_ASSOC);
+    if($duty){$at=cs_business_stamp($date);if($duty['shift_end_at']!==null)$at=min($at,$duty['shift_end_at']);$assignments=array_values(array_filter($assignments,static fn($a)=>$a['started_at']<=$at));foreach($assignments as &$a){$a['rate']=null;$a['rate_warning']='';try{$a['rate']=cs_closing_rate($db,$branch,(int)$a['fuel_type_id'],max($date.' 00:00:00',$a['started_at'],$duty['started_at']),$at);if($a['rate']===null)$a['rate_warning']='No verified fuel rate for this date.';}catch(RuntimeException $e){if($e->getCode()!==409)throw $e;$a['rate_warning']=$e->getMessage();}}unset($a);}
     $q=$db->prepare('SELECT fp.fuel_type_id,fp.rate,fp.effective_at FROM fuel_prices fp
        JOIN (SELECT fuel_type_id, MAX(effective_at) AS effective_at FROM fuel_prices
              WHERE branch_id=? AND effective_at<=? GROUP BY fuel_type_id) x
          ON x.fuel_type_id=fp.fuel_type_id AND x.effective_at=fp.effective_at
        WHERE fp.branch_id=? ORDER BY fp.id DESC');
-    $q->execute([$branch,cs_now(),$branch]);$prices=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $p){$id=(int)$p['fuel_type_id'];if(!isset($prices[$id]))$prices[$id]=(string)$p['rate'];}
-    $dayQ=$db->prepare('SELECT id,status FROM operational_days WHERE branch_id=? AND business_date=?');$dayQ->execute([$branch,cs_today()]);$day=$dayQ->fetch(PDO::FETCH_ASSOC);
+    $q->execute([$branch,cs_business_stamp($date),$branch]);$prices=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $p){$id=(int)$p['fuel_type_id'];if(!isset($prices[$id]))$prices[$id]=(string)$p['rate'];}
+    $dayQ=$db->prepare('SELECT id,status FROM operational_days WHERE branch_id=? AND business_date=?');$dayQ->execute([$branch,$date]);$day=$dayQ->fetch(PDO::FETCH_ASSOC);
     return ['groups'=>$groups,'beneficiaries'=>$beneficiaries,'fuels'=>$fuels,'assignments'=>$assignments,'rates'=>$prices,
-       'business_date'=>cs_today(),'day_open'=>($day && (int)$day['status']===1)];
+       'business_date'=>$date,'day_open'=>($day && (int)$day['status']===1)];
 }
 function cs_list(PDO $db,int $branch,array $input): array {
     $from=cs_valid_date($input['from']??cs_today());$to=cs_valid_date($input['to']??cs_today());
@@ -139,13 +173,14 @@ function cs_account_balance(PDO $db,int $branch,int $group): int {
     if(cs_column($db,'collections','temporary_credit_id'))$sql.=' AND temporary_credit_id IS NULL';
     if($openingDate){$sql.=' AND received_at > ?';$args[]=$openingDate.' 23:59:59';}
     $q=$db->prepare($sql);$q->execute($args);$received=(int)round((float)$q->fetchColumn()*100);
-    return $openingCents+$debits-$received;
+    return erp_calc_balance_cents($openingCents,$debits,$received);
 }
 function cs_post(PDO $db,array $access): never {
     $raw=request_data();$rows=$raw['rows']??null;
-    if (!is_array($rows) || count($rows)<1 || count($rows)>30)cs_fail('Enter 1 to 30 valid credit slips.');
+    if (!is_array($rows) || count($rows)<1 || count($rows)>50)cs_fail('Enter 1 to 50 valid credit slips.');
     $date=cs_valid_date($raw['date']??'');
-    if($date!==cs_today())cs_fail('Credit slips can be posted only for the current operational day.');
+    $closingRef=trim((string)($raw['shift_ref']??''));
+    if($closingRef!=='')require_permission('cashiers-on-duty.php',ACTION_UPDATE);
     $submitted=[];
     foreach ($rows as $k=>$r) {
         if (!is_array($r)) cs_fail('Invalid credit slip row.');
@@ -162,24 +197,26 @@ function cs_post(PDO $db,array $access): never {
         $personal=in_array($r['is_personal']??0,[1,'1',true],true)?1:0;
         $cash=cs_dec($r['cash_given']??'0','Cash Given on row '.$no,2,99999999,true);
         $submitted[]=['beneficiary'=>$beneficiary,'fuel'=>$fuel,'assignment'=>$assignment,'qty'=>$quantity,'issue_no'=>$manual,
-            'vehicle'=>$vehicle?:null,'driver'=>$driver?:null,'notes'=>$notes?:null,'personal'=>$personal,'cash'=>$cash];
+            'vehicle'=>$vehicle?:null,'driver'=>$driver?:null,'notes'=>$notes?:null,'personal'=>$personal,'cash'=>$cash,'expected_cents'=>isset($r['expected_amount'])?cs_dec($r['expected_amount'],'Amount on row '.$no,2,99999999):null];
     }
     $db->beginTransaction();
     try {
         [$branch,$company]=cs_scope($db,$access['user'],true);
+        $duty=$closingRef!==''?cs_closing_context($db,$branch,$date,$closingRef,true):null;
         $dayQ=$db->prepare('SELECT id,status FROM operational_days WHERE branch_id=? AND business_date=? FOR UPDATE');
         $dayQ->execute([$branch,$date]);$day=$dayQ->fetch(PDO::FETCH_ASSOC);
+        if(!$day&&$duty){$db->prepare('INSERT INTO operational_days(branch_id,business_date,status) VALUES(?,?,1)')->execute([$branch,$date]);$day=['id'=>(int)$db->lastInsertId(),'status'=>1];}
         if(!$day||(int)$day['status']!==1)cs_fail('Open the operational day in Cashiers On Duty before posting slips.',409);
-        $dayId=(int)$day['id'];$at=cs_now();$actor=(int)$access['user']['id'];
+        $dayId=(int)$day['id'];$at=cs_business_stamp($date);$actor=(int)$access['user']['id'];
         // Lock one branch row during the bulk batch for duplicate-slip numbering and account-limit checks.
         $groupsQ=$db->prepare('SELECT ig.id,ig.name,ig.credit_limit,ig.status,ic.id AS customer_id,ic.status AS customer_status
            FROM indent_customers ic JOIN indent_groups ig ON ig.id=ic.indent_group_id
            WHERE ic.id=? AND ig.branch_id=? FOR UPDATE');
-        $assignmentQ=$db->prepare('SELECT ga.id,g.fuel_type_id,g.gun_code,es.employee_id,ga.started_at,es.started_at AS shift_started
+        $assignmentQ=$db->prepare('SELECT ga.id,g.fuel_type_id,g.gun_code,es.employee_id,ga.employee_shift_id,ga.started_at,es.started_at AS shift_started,'.duty_shift_end_sql('es').' AS shift_end_at
            FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id
            JOIN employee_shifts es ON es.id=ga.employee_shift_id
            JOIN operational_days od ON od.id=es.operational_day_id
-           WHERE ga.id=? AND od.id=? AND g.branch_id=? AND es.status=1 AND es.ended_at IS NULL
+           WHERE ga.id=? AND '.($duty?'es.id=?':'od.id=?').' AND od.branch_id=g.branch_id AND g.branch_id=? AND od.status=1 AND es.status=1 AND es.ended_at IS NULL
              AND ga.status=1 AND ga.ended_at IS NULL AND g.status=1 FOR UPDATE');
         $priceQ=$db->prepare('SELECT fp.rate FROM fuel_prices fp JOIN fuel_types ft ON ft.id=fp.fuel_type_id
            WHERE fp.branch_id=? AND fp.fuel_type_id=? AND ft.company_id=? AND ft.status=1 AND fp.effective_at<=?
@@ -198,13 +235,26 @@ function cs_post(PDO $db,array $access): never {
             $groupsQ->execute([$r['beneficiary'],$branch]);$who=$groupsQ->fetch(PDO::FETCH_ASSOC);
             if(!$who || (int)$who['status']!==1 || (int)$who['customer_status']!==1)cs_fail('Row '.$n.': select an active branch credit customer.');
             $group=(int)$who['id'];
-            $assignmentQ->execute([$r['assignment'],$dayId,$branch]);$assignment=$assignmentQ->fetch(PDO::FETCH_ASSOC);
+            $assignmentQ->execute([$r['assignment'],$duty?(int)$duty['id']:$dayId,$branch]);$assignment=$assignmentQ->fetch(PDO::FETCH_ASSOC);
             if(!$assignment || (int)$assignment['fuel_type_id']!==$r['fuel'])cs_fail('Row '.$n.': choose an active on-duty gun for the selected fuel.');
+            if($assignment['shift_end_at']===null)cs_fail('Row '.$n.': '.$assignment['gun_code'].' duty #'.$assignment['employee_shift_id'].' has invalid shift timing. Correct its working date and shift before posting.',409);
+            $at=min(cs_business_stamp($date),$assignment['shift_end_at']);
+            $from=max($date.' 00:00:00',$assignment['started_at'],$assignment['shift_started']);
+            if($from>$at || substr($at,0,10)!==$date || ($assignment['shift_end_at']!==null && $from>=$assignment['shift_end_at']))cs_fail('Row '.$n.': '.$assignment['gun_code'].' has no operating interval on '.$date.'. Review the duty period.',409);
             if($assignment['started_at']>$at || $assignment['shift_started']>$at)cs_fail('Row '.$n.': selected duty has not started yet.');
+            if(!$duty && ($date!==cs_today() || $assignment['shift_end_at']!==null)){
+                // Without the actual slip time, multiple rates in the duty/day cannot be safely resolved.
+                $from=max($date.' 00:00:00',(string)$assignment['started_at'],(string)$assignment['shift_started']);
+                $rateCheck=$db->prepare('SELECT COUNT(DISTINCT rate) FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at<=? AND (effective_at>=? OR id=(SELECT id FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at<? ORDER BY effective_at DESC,id DESC LIMIT 1))');
+                $rateCheck->execute([$branch,$r['fuel'],$at,$from,$branch,$r['fuel'],$from]);
+                if((int)$rateCheck->fetchColumn()>1)cs_fail('Row '.$n.': more than one fuel rate applies on this duty date. An authorized time-specific correction is required.',409);
+            }
             $priceQ->execute([$branch,$r['fuel'],$company,$at]);$rate=$priceQ->fetchColumn();
-            if($rate===false)cs_fail('Row '.$n.': fuel selling rate is not configured.');
+            if($duty&&$rate!==false)$rate=cs_closing_rate($db,$branch,$r['fuel'],max($date.' 00:00:00',$assignment['started_at'],$assignment['shift_started']),$at);
+            if($rate===false||$rate===null)cs_fail('Row '.$n.': fuel selling rate is not configured.');
             $mills=cs_dec((string)$rate,'Fuel Rate',3,9999);
             $cents=intdiv($r['qty']*$mills+5000,10000);
+            if($r['expected_cents']!==null && $r['expected_cents']!==$cents)cs_fail('Row '.$n.': fuel rate or quantity changed. Reload rates and verify the amount.',409);
             if($cents<1)cs_fail('Row '.$n.': calculated amount must exceed zero.');
             if($r['cash']>$cents)cs_fail('Row '.$n.': Cash Given cannot exceed the slip amount.');
             if($r['cash']>0 && $cashMethod===false)cs_fail('Configure an active CASH payment method before recording Cash Given.');
@@ -222,26 +272,26 @@ function cs_post(PDO $db,array $access): never {
             $limit=(int)round((float)$who['credit_limit']*100);
             if($limit>0 && $balance[$group]>$limit)cs_fail('Row '.$n.': '.$who['name'].' would exceed the credit limit.',409);
             $validated[]=$r+['issue'=>$issue,'group'=>$group,'rate'=>cs_fmt($mills,3),'amount'=>cs_fmt($cents,2),
-                'employee'=>(int)$assignment['employee_id']];
+                'employee'=>(int)$assignment['employee_id'],'shift_id'=>(int)$assignment['employee_shift_id'],'business_stamp'=>$assignment['shift_end_at']!==null?$from:$at];
         }
         $insert=$db->prepare('INSERT INTO indent_issues (operational_day_id,indent_customer_id,assignment_id,issue_no,quantity,rate,issued_at,status,vehicle_no,driver_name,notes,is_personal) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)');
-        $cashInsert=$db->prepare('INSERT INTO collections (branch_id,operational_day_id,indent_group_id,received_by,receipt_no,amount,received_at,status,indent_issue_id) VALUES (?,?,?,?,?,?,?,1,?)');
+        $cashInsert=$db->prepare('INSERT INTO collections (branch_id,operational_day_id,indent_group_id,received_by,receipt_no,amount,received_at,status,indent_issue_id'.($duty?',employee_shift_id':'').') VALUES (?,?,?,?,?,?,?,1,?'.($duty?',?':'').')');
         $allocation=$db->prepare('INSERT INTO payment_allocations (collection_id,payment_method_id,amount,reference_no,reference_date,clearing_status) VALUES (?,?,?,NULL,?,2)');
         $results=[];
         foreach($validated as $r){
-            $insert->execute([$dayId,$r['beneficiary'],$r['assignment'],$r['issue'],cs_fmt($r['qty'],3),$r['rate'],$at,
+            $insert->execute([$dayId,$r['beneficiary'],$r['assignment'],$r['issue'],cs_fmt($r['qty'],3),$r['rate'],$r['business_stamp'],
                 $r['vehicle'],$r['driver'],$r['notes'],$r['personal']]);
             $id=(int)$db->lastInsertId();
             if($r['cash']>0){
                 $ref='CS-CASH-'.$id;
-                $cashInsert->execute([$branch,$dayId,$r['group'],$r['employee'],$ref,cs_fmt($r['cash'],2),$at,$id]);
+                $cashArgs=[$branch,$dayId,$r['group'],$r['employee'],$ref,cs_fmt($r['cash'],2),$r['business_stamp'],$id];if($duty)$cashArgs[]=$r['shift_id'];$cashInsert->execute($cashArgs);
                 $allocation->execute([(int)$db->lastInsertId(),(int)$cashMethod,cs_fmt($r['cash'],2),$date]);
             }
             $results[]=['id'=>$id,'slip_no'=>$r['issue'],'amount'=>$r['amount'],'cash_given'=>cs_fmt($r['cash'],2)];
         }
         $db->commit();
         audit_log($actor,ACTION_POST,['company_id'=>$company,'branch_id'=>$branch,'menu_id'=>(int)$access['menu']['id'],
-             'new_data'=>['operation'=>'bulk_post','count'=>count($results),'date'=>$date,'slips'=>array_column($results,'slip_no')]]);
+             'new_data'=>['operation'=>'bulk_post','count'=>count($results),'date'=>$date,'slips'=>array_column($results,'slip_no'),'entered_at'=>cs_now(),'date_only_business_timestamps'=>array_column($validated,'business_stamp')]]);
         json_success(count($results).' credit slip(s) posted successfully.',['slips'=>$results]);
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
 }
@@ -258,7 +308,8 @@ function cs_temp_name(mixed $value): string {
     if($name==='' || preg_match('/[\x00-\x1F\x7F]/u',$name))cs_fail('Enter a valid customer name.');
     return $name;
 }
-function cs_temp_options(PDO $db,int $branch,int $company): array {
+function cs_temp_options(PDO $db,int $branch,int $company,?string $date=null): array {
+    $date=cs_valid_date($date??cs_today());
     $q=$db->prepare('SELECT id,name,staff_type FROM employees WHERE branch_id=? AND status=1 ORDER BY name,id');
     $q->execute([$branch]);$employees=$q->fetchAll(PDO::FETCH_ASSOC);
     $q=$db->prepare("SELECT id,method_name,method_code,requires_reference
@@ -267,10 +318,10 @@ function cs_temp_options(PDO $db,int $branch,int $company): array {
       ORDER BY method_name,id");
     $q->execute([$company]);$methods=$q->fetchAll(PDO::FETCH_ASSOC);
     $q=$db->prepare('SELECT id FROM operational_days WHERE branch_id=? AND business_date=? AND status=1');
-    $q->execute([$branch,cs_today()]);
-    return ['employees'=>$employees,'payment_methods'=>$methods,'business_date'=>cs_today(),'day_open'=>(bool)$q->fetchColumn()];
+    $q->execute([$branch,$date]);
+    return ['employees'=>$employees,'payment_methods'=>$methods,'business_date'=>$date,'day_open'=>(bool)$q->fetchColumn()];
 }
-function cs_temp_list(PDO $db,int $branch,int $company): array {
+function cs_temp_list(PDO $db,int $branch,int $company,?string $date=null): array {
     // Payment allocations are summed once per collection. Only cleared receipts reduce a temporary balance.
     $sql='SELECT t.id,t.customer_name,t.cashier_employee_id,t.entry_date,t.actual_amount,t.status,t.notes,
            e.name AS cashier_name,COALESCE(pay.received_amount,0) AS received_amount,
@@ -304,10 +355,9 @@ function cs_temp_list(PDO $db,int $branch,int $company): array {
     }
     unset($r);
     foreach(['actual','received','pending'] as $k)$totals[$k]=cs_fmt($totals[$k],2);
-    return ['rows'=>$rows,'totals'=>$totals,'truncated'=>$truncated]+cs_temp_options($db,$branch,$company);
+    return ['rows'=>$rows,'totals'=>$totals,'truncated'=>$truncated]+cs_temp_options($db,$branch,$company,$date);
 }
 function cs_temp_open_day(PDO $db,int $branch,string $date): int {
-    if($date!==cs_today())cs_fail('Temporary credits and receipts can be entered only for the current business day.');
     $q=$db->prepare('SELECT id,status FROM operational_days WHERE branch_id=? AND business_date=? FOR UPDATE');
     $q->execute([$branch,$date]);$r=$q->fetch(PDO::FETCH_ASSOC);
     if(!$r||(int)$r['status']!==1)cs_fail('Open the current operational day before saving Temporary Credit.',409);
@@ -334,7 +384,7 @@ function cs_temp_receipt(PDO $db,int $branch,int $day,int $cashier,int $tempId,i
     $q=$db->prepare('INSERT INTO collections
       (branch_id,operational_day_id,indent_group_id,received_by,receipt_no,amount,received_at,status,temporary_credit_id)
       VALUES (?,?,NULL,?,?,?,?,1,?)');
-    $q->execute([$branch,$day,$cashier,$number,cs_fmt($cents,2),cs_now(),$tempId]);
+    $q->execute([$branch,$day,$cashier,$number,cs_fmt($cents,2),cs_business_stamp($date),$tempId]);
     $collection=(int)$db->lastInsertId();
     $q=$db->prepare('INSERT INTO payment_allocations
       (collection_id,payment_method_id,amount,reference_no,reference_date,clearing_status)
@@ -376,15 +426,16 @@ function cs_temp_receive(PDO $db,array $access): never {
     $db->beginTransaction();try{
        [$branch,$company]=cs_scope($db,$access['user'],true);
        $day=cs_temp_open_day($db,$branch,$date);
-       $q=$db->prepare('SELECT id,actual_amount,status FROM temporary_credit_entries WHERE id=? AND branch_id=? FOR UPDATE');
+       $q=$db->prepare('SELECT id,actual_amount,status,entry_date FROM temporary_credit_entries WHERE id=? AND branch_id=? FOR UPDATE');
        $q->execute([$id,$branch]);$entry=$q->fetch(PDO::FETCH_ASSOC);
        if(!$entry||(int)$entry['status']!==1)cs_fail('This Temporary Credit is unavailable or cancelled.',409);
+       if($date<$entry['entry_date'])cs_fail('Payment date cannot precede the temporary credit date.',409);
        $q=$db->prepare('SELECT COALESCE(SUM(pa.amount),0) FROM collections c
              JOIN payment_allocations pa ON pa.collection_id=c.id
              WHERE c.branch_id=? AND c.temporary_credit_id=? AND c.indent_group_id IS NULL
                AND c.status=1 AND pa.clearing_status=2');
        $q->execute([$branch,$id]);$paid=(int)round((float)$q->fetchColumn()*100);
-       $due=(int)round((float)$entry['actual_amount']*100)-$paid;
+       $due=erp_calc_balance_cents(erp_calc_cents((float)$entry['actual_amount']),0,$paid);
        if($due<=0)cs_fail('This Temporary Credit has already been fully paid.',409);
        if($amount>$due)cs_fail('Payment exceeds the pending amount of '.cs_fmt($due,2).'.',409);
        $cashier=cs_temp_cashier($db,$branch,$data['cashier_employee_id']??null);
@@ -414,8 +465,8 @@ try {
         cs_post($db,$access);
     }
     $mode=(string)($_GET['view']??'list');
-    if($mode==='temp'){cs_temp_verify($db);json_success('Temporary Credits loaded.',cs_temp_list($db,$branch,$company)+['allowed_actions'=>$access['actions']]);}
-    if($mode==='options')json_success('Credit Slips options loaded.',cs_options($db,$branch,$company)+['allowed_actions'=>$access['actions']]);
+    if($mode==='temp'){cs_temp_verify($db);json_success('Temporary Credits loaded.',cs_temp_list($db,$branch,$company,$_GET['date']??null)+['allowed_actions'=>$access['actions']]);}
+    if($mode==='options'){$date=cs_valid_date($_GET['date']??cs_today());$ref=trim((string)($_GET['shift_ref']??''));$duty=$ref!==''?cs_closing_context($db,$branch,$date,$ref):null;json_success('Credit Slips options loaded.',cs_options($db,$branch,$company,$date,$duty)+['allowed_actions'=>$access['actions']]);}
     if($mode==='list')json_success('Credit Slips loaded.',cs_list($db,$branch,$_GET)+cs_options($db,$branch,$company)+['allowed_actions'=>$access['actions']]);
     cs_fail('Unsupported list request.',404);
 } catch(Throwable $e){

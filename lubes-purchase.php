@@ -14,7 +14,7 @@ $headScripts=['https://code.jquery.com/jquery-3.7.1.min.js','https://cdn.datatab
 <div class="page-head"><div><h1>Lubes Purchase</h1><p>Supplier purchases, inventory receiving, GST and credit tracking.</p></div><div class="buttons d-flex flex-wrap gap-2"><button type="button" class="btn btn-outline-primary" id="openSupplier"><i data-lucide="user-plus"></i> Add Supplier</button><a href="lubes-inventory.php" class="btn btn-outline-secondary"><i data-lucide="boxes"></i> Lubes Inventory</a><a href="lubes-credit-ledger.php" class="btn btn-outline-primary"><i data-lucide="book-open"></i> Credit Ledger</a></div></div>
 <div id="pageMessage" class="alert alert-warning" hidden role="status"></div>
 <div class="card mb-3"><div class="card-header"><h2>Add Lubes Purchase Details</h2></div><div class="card-body"><form id="purchaseForm"><div class="row row-cols-1 row-cols-md-2 row-cols-xl-4 g-3 mb-3">
-<div class="col"><label class="form-label" for="purchaseDate">Purchase Date *</label><input id="purchaseDate" class="form-control" type="date" required value="<?php echo web_h(date('Y-m-d')); ?>"></div>
+<div class="col"><label class="form-label" for="purchaseDate">Purchase Date *</label><input id="purchaseDate" class="form-control" type="date" required data-working-date-default="day" value="<?php echo web_h(date('Y-m-d')); ?>"></div>
 <div class="col"><label class="form-label" for="purchaseSupplier">Supplier Name *</label><select class="form-select" id="purchaseSupplier" required><option value="">Select Supplier</option></select></div>
 <div class="col"><label for="purchaseInvoice" class="form-label">Invoice Number *</label><input id="purchaseInvoice" class="form-control" maxlength="100" required autocomplete="off"></div>
 <div class="col"><label for="purchaseMode" class="form-label">Payment Mode *</label><select id="purchaseMode" class="form-select" required><option>Cash</option><option>UPI</option><option>Card</option><option>Bank</option><option>Credit</option></select></div>
@@ -27,8 +27,8 @@ $headScripts=['https://code.jquery.com/jquery-3.7.1.min.js','https://cdn.datatab
 <div class="row row-cols-1 row-cols-md-2 g-3 mt-3 align-items-center"><div class="col"><label class="d-flex align-items-center gap-2"><input id="roundPurchase" type="checkbox" class="form-check-input"> Round-Off Grand Total</label></div><div class="col"><div class="d-flex justify-content-end align-items-center gap-3 flex-wrap"><strong id="purchaseTotal">Total ₹0.00</strong><button id="savePurchase" class="btn btn-primary" type="submit"><i data-lucide="save"></i> Save Purchase</button></div></div></div>
 </form></div></div>
 <div class="card mb-3"><div class="card-body"><form id="periodForm"><div class="row row-cols-1 row-cols-md-2 row-cols-xl-4 g-3 align-items-end">
-<div class="col"><label class="form-label" for="dateFrom">Start Date</label><input id="dateFrom" type="date" required class="form-control" value="<?php echo web_h(date('Y-m-01')); ?>"></div>
-<div class="col"><label class="form-label" for="dateTo">End Date</label><input id="dateTo" type="date" required class="form-control" value="<?php echo web_h(date('Y-m-d')); ?>"></div>
+<div class="col"><label class="form-label" for="dateFrom">Start Date</label><input id="dateFrom" type="date" required class="form-control" data-working-date-default="month" value="<?php echo web_h(date('Y-m-01')); ?>"></div>
+<div class="col"><label class="form-label" for="dateTo">End Date</label><input id="dateTo" type="date" required class="form-control" data-working-date-default="day" value="<?php echo web_h(date('Y-m-d')); ?>"></div>
 <div class="col"><label class="form-label" for="textSearch">Search</label><input id="textSearch" type="search" class="form-control" placeholder="Search records..."></div>
 <div class="col"><button class="btn btn-primary" type="submit"><i data-lucide="search"></i> Show Report</button></div>
 </div></form></div></div>

@@ -101,7 +101,7 @@ try {
         if (count($rows) > 5000) lph_fail('Too many payment records. Select a shorter date range.', 409);
         $sumCents = 0;
         foreach ($rows as &$row) {
-            $sumCents += (int)round((float)$row['amount'] * 100);
+            $sumCents += erp_calc_cents((float)$row['amount']);
             $row['loan_no'] = 'LN-'.str_replace('-', '', $row['loan_date']).'-'.str_pad((string)$row['loan_id'], 5, '0', STR_PAD_LEFT);
             $row['party_ref'] = encryptReference('loan-party', (int)$row['party_id']);
             // No account IDs or internal branch IDs are sent in the rows.

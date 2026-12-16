@@ -1,6 +1,7 @@
 <?php
 /** Fuel Station ERP | Cashiers On Duty. Uses the current ERP theme and shared global toaster. */
 declare(strict_types=1);
+header('Cache-Control: no-store, private');
 require_once __DIR__.'/include/web-config.php';
 $pageTitle='Cashiers On Duty';
 ?>
@@ -115,7 +116,7 @@ $pageTitle='Cashiers On Duty';
   </div>
  </section>
  <section class="cod-panel" aria-labelledby="codAssignTitle">
-  <div class="cod-panel-head"><h2 id="codAssignTitle" class="cod-give-title"><i data-lucide="fuel"></i> Give Guns to Cashier</h2></div>
+    <div class="cod-panel-head"><h2 id="codAssignTitle" class="cod-give-title"><i data-lucide="fuel"></i> Give Guns to Cashier</h2></div>
   <div class="cod-assign-body">
    <div class="cod-assignment-side">
     <div class="cod-assignment-head"><h3>Cashier List</h3><span class="cod-count" id="codEmployeeCount">0</span></div>
@@ -145,60 +146,97 @@ $pageTitle='Cashiers On Duty';
 (function(){
  'use strict';
  const el=id=>document.getElementById(id);
- const state={employees:[],guns:[],tanks:[],shifts:[],duties:[],actions:[],revision:'',today:'',busy:false,
+ const state={employees:[],guns:[],tanks:[],shifts:[],duties:[],actions:[],revision:'',today:'',dutyDate:'',busy:false,
               importReady:false,historyDate:''};
- let historyAutoOpened=false;
+ let historyAutoOpened=false, loadSequence=0;
  const allowed=id=>state.actions.includes(id);
  const node=(tag,cl,text)=>{const n=document.createElement(tag);if(cl)n.className=cl;if(text!==undefined)n.textContent=String(text);return n;};
  const icons=()=>{if(window.lucide)window.lucide.createIcons();};
- const toast=(txt,type='success')=>{if(window.showToast)window.showToast(String(txt),{type,duration:3});};
+ const toast=(txt,type='success')=>{if(window.showToast)window.showToast(String(txt),{type,duration:type==='danger'?0:type==='warning'?8:3,title:type==='danger'?'Cashier Duty Error':undefined});};
  const msg=(id,text)=>{let n=el(id);if(!n)return;n.textContent=text||'';n.hidden=!text;};
  const modal=id=>bootstrap.Modal.getOrCreateInstance(el(id));
- function setBusy(b){state.busy=!!b;
-   el('codGiveDuty').disabled=b||!allowed(25)||!state.employees.some(p=>p.attendance_status===1)||!state.guns.some(g=>!g.active_assignment);
-   el('codOpeningButton').disabled=b||!allowed(3)||!state.guns.length;
+ function setBusy(b){state.busy=!!b;el('codShift').disabled=b;
+   const p=selectedEmployee(), existing=matchingDuty(p), canAdd=allowed(25)&&validWindow()&&(p?p.attendance_status===1&&!staffConflict(p):state.employees.some(x=>x.attendance_status===1&&!staffConflict(x)))&&state.guns.some(g=>!gunConflict(g)&&!ownGun(g,p));
+   const checked=[...document.querySelectorAll('.cod-gun-check:checked')].some(x=>!x.disabled);
+   const continuing=existing&&!checked;
+   const button=el('codGiveDuty');button.disabled=b||!state.revision||(!continuing&&!canAdd);
+   button.textContent=continuing?'Continue Existing Duty #'+existing.id:existing?'Yes – Add Guns to Duty #'+existing.id:'Yes – Give Duty';
+   el('codOpeningButton').disabled=b||!state.revision||state.dutyDate!==state.today||!allowed(3)||!state.guns.length;
    el('codOpeningSave').disabled=b||!allowed(3);
    el('codHistoryButton').disabled=b||!allowed(45);
    el('codExcelDownload').disabled=b||!allowed(3);
    el('codExcelChoose').disabled=b||!allowed(3);
    el('codExcelSave').disabled=b||!state.importReady;
  }
- function renderEmployees(){
+ function renderEmployees(refreshShifts=true){
+   const previous=document.querySelector('input[name="codCashier"]:checked')?.value;
    const body=el('codEmployeeRows');body.replaceChildren();el('codEmployeeCount').textContent=String(state.employees.length);
    if(!state.employees.length){const tr=node('tr'),td=node('td','cod-empty','No employees found');td.colSpan=2;tr.append(td);body.append(tr);return;}
    for(const p of state.employees){
      const tr=node('tr'),td=node('td'),label=node('label','cod-person-pick');
      const isPresent=p.attendance_status===1;
      const radio=node('input');radio.type='radio';radio.name='codCashier';radio.value=p.ref;
-     radio.disabled=!isPresent;radio.title=isPresent?'Select cashier':'Mark employee present in Attendance first';
+     const current=matchingDuty(p);radio.disabled=!isPresent&&!current;radio.title=current?'Continue existing duty or add available guns':isPresent?'Select cashier':'Mark employee present in Attendance first';
+     radio.addEventListener('change',()=>{renderGuns();setBusy(state.busy);});
      const av=node('span','cod-avatar'),img=node('img');img.src=p.avatar||'assets/img/shift/cashier.webp';img.alt='';img.loading='lazy';
      img.onerror=()=>{img.onerror=null;img.src='assets/img/shift/cashier.webp';};av.append(img);
      label.append(radio,av,node('span','',p.name));td.append(label);
      let status=isPresent?(p.day_fraction===2?'Half Day':'Available'):(p.attendance_status===0?'Absent':'Not Marked');
-     if(p.on_duty)status='On Duty';
+     const conflict=staffConflict(p);
+     if(current){status='On Duty #'+current.id;if(conflict)radio.title=conflict;}
+     else if(conflict){status='Assigned / unavailable';radio.disabled=true;radio.title=conflict;}
+     else if(p.on_duty)status='On Duty (another shift)';
+     if(!radio.disabled&&previous===p.ref)radio.checked=true;
      const statusCell=node('td','cod-employee-state'+(p.on_duty?' is-duty':''),status);
+     if(current){statusCell.append(node('br'),dutyLink(current,'Continue Duty'));}
+     else if(conflict){const detail=node('button','btn btn-link p-0 small','Details');detail.type='button';detail.addEventListener('click',()=>toast(conflict,'warning'));statusCell.append(node('br'),detail);}
      tr.append(td,statusCell);body.append(tr);
    }
+   if(!refreshShifts)return;
    const shift=el('codShift');const selected=shift.value;shift.replaceChildren();shift.append(new Option('Select shift',''));
    for(const s of state.shifts)shift.append(new Option(s.name,s.id));
    if(state.shifts.some(s=>String(s.id)===selected))shift.value=selected;
-   else if(state.shifts.length===1)shift.value=String(state.shifts[0].id);
+   else if(state.shifts.length)shift.value=String(state.shifts[0].id);
+   renderEmployees(false);
  }
+ function nextDate(d){const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+1);return x.toISOString().slice(0,10);}
+ function selectedShift(){return state.shifts.find(s=>String(s.id)===el('codShift').value);}
+ function requestedStart(){const t=selectedShift()?.start_time;return state.dutyDate&&t?state.dutyDate+' '+(t.length===5?t+':00':t):'';}
+ function requestedEnd(){const s=selectedShift();if(!state.dutyDate||!s?.start_time||!s?.end_time)return '';const d=s.end_time<=s.start_time?nextDate(state.dutyDate):state.dutyDate;return d+' '+(s.end_time.length===5?s.end_time+':00':s.end_time);}
+ function validWindow(){const a=requestedStart(),b=requestedEnd();return !!a&&!!b&&b>a&&(Date.parse(b.replace(' ','T')+'Z')-Date.parse(a.replace(' ','T')+'Z'))<=86400000;}
+ function overlap(h){return h.started_at<requestedEnd()&&(!h.period_end||h.period_end>requestedStart());}
+ function selectedEmployee(){const ref=document.querySelector('input[name="codCashier"]:checked')?.value;return state.employees.find(p=>p.ref===ref);}
+ function dutyLink(d,label){const link=node('a','btn btn-link p-0 small',label);link.href='cashier-shift-closing.php?shift_ref='+encodeURIComponent(d.ref);return link;}
+ function matchingDuty(p){if(!p)return null;return state.duties.find(d=>Number(d.employee_id)===Number(p.id)&&String(d.business_date)===state.dutyDate&&Number(d.work_shift_id)===Number(el('codShift').value))||null;}
+ function ownGun(g,p){const d=matchingDuty(p);return d?(g.history||[]).find(h=>Number(h.employee_shift_id)===Number(d.id)&&Number(h.assignment_status)===1&&h.ended_at==null)||null:null;}
+ function gunConflict(g){if(!validWindow())return 'Select a valid work shift. Check its start/end times in Work Shift settings.';
+   const d=(g.history||[]).find(overlap);if(d)return g.name+' - '+g.fuel_name+': assigned to '+d.cashier+' (duty #'+d.employee_shift_id+', '+d.started_at+' to '+(d.period_end||'unknown legacy closing')+'). Select an available gun or shift.';
+   if(!g.tank_id)return g.name+' has no tank mapping. Configure Tank to Guns Mapping.';return '';}
+ function staffConflict(p){if(!validWindow())return '';const shift=Number(el('codShift').value);const rows=p.history||[];const current=matchingDuty(p);
+   const h=rows.find(h=>{const same=String(h.business_date)===state.dutyDate&&Number(h.work_shift_id)===shift;
+     if(current&&Number(h.id)===Number(current.id)&&Number(h.status)===1&&h.ended_at==null&&h.started_at===requestedStart()&&h.period_end===requestedEnd())return false;
+     return same||overlap(h);});
+   return h?p.name+': duty #'+h.id+' ('+h.started_at+' to '+(h.period_end||'unknown legacy closing')+') already exists or overlaps. Continue the existing duty or review Duty History.':'';}
+ function suggestedOpening(g){const prev=(g.history||[]).filter(h=>h.period_end&&h.period_end<=requestedStart()).sort((a,b)=>b.period_end.localeCompare(a.period_end))[0];if(prev)return prev.closing_meter_value??'';return !g.initial_date||g.initial_date<=state.dutyDate?g.initial_reading??'':'';}
+ function refreshAvailability(){renderEmployees(false);renderGuns();setBusy(state.busy);}
+
  function tankName(g){const t=state.tanks.find(x=>x.id===g.tank_id);return t?t.name:'Not mapped';}
  function renderGuns(){
-   const body=el('codGunRows');body.replaceChildren();el('codGunCount').textContent=String(state.guns.filter(g=>!g.active_assignment).length);
+   const body=el('codGunRows');body.replaceChildren();el('codGunCount').textContent=String(state.guns.filter(g=>!gunConflict(g)).length);
    if(!state.guns.length){const tr=node('tr'),td=node('td','cod-empty','No active fuel guns');td.colSpan=2;tr.append(td);body.append(tr);return;}
    for(const g of state.guns){
      const tr=node('tr'),gunCell=node('td'),label=node('label','cod-gun-select');
-     const check=node('input','cod-gun-check');check.type='checkbox';check.dataset.ref=g.ref;check.disabled=!!g.active_assignment;
+     const check=node('input','cod-gun-check');check.type='checkbox';check.dataset.ref=g.ref;const own=ownGun(g,selectedEmployee()), occupied=(g.history||[]).find(overlap), conflict=gunConflict(g);check.checked=!!own;check.disabled=!!own||!!conflict;check.title=own?'Already assigned to selected cashier':conflict||'Select gun';check.addEventListener('change',()=>setBusy(state.busy));
      const icon=node('img');icon.src='assets/img/shift/gun.webp';icon.alt='';icon.loading='lazy';
      label.append(check,icon,node('span','',g.name+' – '+g.fuel_name));gunCell.append(label);
-     if(g.active_assignment)gunCell.append(node('small','cod-gun-meta','Already assigned'));
-     else if(!g.tank_id)gunCell.append(node('small','cod-gun-meta','Tank not mapped'));
+     if(occupied||own){const h=own||occupied, line=node('div','cod-gun-meta');const active=state.duties.find(d=>Number(d.id)===Number(h.employee_shift_id));
+       line.append(node('span',active?'text-success':'text-muted',(active?'Assigned to ':'Recorded for ')+h.cashier+' · #'+h.employee_shift_id));
+       if(active)line.append(node('br'),dutyLink(active,'View Duty'));gunCell.append(line);
+     }else if(conflict){const detail=node('button','btn btn-link p-0 text-danger text-start small','Unavailable · Details');detail.type='button';detail.title=conflict;detail.addEventListener('click',()=>toast(conflict,'warning'));const line=node('div','cod-gun-meta');line.append(detail);gunCell.append(line);}
      const readCell=node('td'),input=node('input','form-control cod-gun-reading');
-     input.type='text';input.inputMode='decimal';input.maxLength=19;input.dataset.ref=g.ref;input.value=g.suggested_reading??'';
+     input.type='text';input.inputMode='decimal';input.maxLength=19;input.dataset.ref=g.ref;input.value=suggestedOpening(g);
      input.placeholder='Meter reading';input.setAttribute('aria-label','Opening reading for '+g.name);
-     input.disabled=!!g.active_assignment;
+     input.disabled=!!own||!!conflict;if(own||occupied)input.value=(own||occupied).opening_meter_value??'';else if(conflict)input.value='';
      readCell.append(input);tr.append(gunCell,readCell);body.append(tr);
    }
  }
@@ -209,12 +247,13 @@ $pageTitle='Cashiers On Duty';
  }
  function renderActive(){
    const box=el('codActiveBody');box.replaceChildren();
-   if(!state.duties.length){box.append(node('div','cod-empty','No cashiers currently on duty'));return;}
+   const visibleDuties=state.duties.filter(d=>String(d.business_date||'').slice(0,10)===state.dutyDate);
+   if(!visibleDuties.length){box.append(node('div','cod-empty','No pending duties for '+shortDate(state.dutyDate)+'. Check Duty History for completed duties.'));return;}
    const table=node('table','cod-table');const thead=node('thead'),head=node('tr');
    ['SL No','Cashier Name','Guns Given','Duty Date','Status'].forEach(x=>head.append(node('th','',x)));
    thead.append(head);table.append(thead);
    const tbody=node('tbody');
-   for(const [index,duty] of state.duties.entries()){
+   for(const [index,duty] of visibleDuties.entries()){
      const tr=node('tr');tr.append(node('td','cod-index',index+1));
      const cashier=node('td'),link=node('a','cod-cashier-link');
      link.href='cashier-shift-closing.php?shift_ref='+encodeURIComponent(duty.ref);
@@ -232,37 +271,46 @@ $pageTitle='Cashiers On Duty';
      if(!pieces.length)list.append(node('span','text-muted','—'));
      guns.append(list);tr.append(guns);
      const date=node('td','cod-date');date.append(node('div','cod-duty-date',shortDate(duty.started_at)),node('div','cod-duty-shift',duty.shift));tr.append(date);
-     const status=node('td','cod-status');status.append(node('span','cod-status-pill','On Duty'));tr.append(status);
+     const status=node('td','cod-status');status.append(node('span','cod-status-pill','On Duty'),node('br'),dutyLink(duty,'Continue Duty'));tr.append(status);
      tbody.append(tr);
    }
    table.append(tbody);box.append(table);
  }
- async function load(){msg('codNotice','');setBusy(true);
-   try{const r=await App.api('api/cashiers-on-duty.php');const d=r.data||{};
+ async function load(){const sequence=++loadSequence;msg('codNotice','');state.revision='';setBusy(true);
+   state.duties=[];state.dutyDate=AppRuntime.workingDate();el('codActiveBody').replaceChildren(node('div','cod-empty','Loading duties for '+shortDate(state.dutyDate)+'...'));
+   try{const requestedDate=state.dutyDate;const r=await App.api('api/cashiers-on-duty.php?operation=list&duty_date='+encodeURIComponent(requestedDate)+'&_='+Date.now(),{headers:{'Cache-Control':'no-cache'}});if(sequence!==loadSequence)return;const d=r.data||{};
+     if(d.duty_date!==requestedDate||AppRuntime.workingDate()!==requestedDate)throw new Error('Working Date mismatch. Refresh the page.');
      state.employees=Array.isArray(d.employees)?d.employees:[];state.guns=Array.isArray(d.guns)?d.guns:[];
      state.tanks=Array.isArray(d.tanks)?d.tanks:[];state.shifts=Array.isArray(d.shifts)?d.shifts:[];
      state.duties=Array.isArray(d.active_duties)?d.active_duties:[];state.actions=(d.allowed_actions||[]).map(Number);
-     state.revision=String(d.revision||'');state.today=String(d.today||'');el('codDayLabel').textContent=state.today?'Business Date: '+shortDate(state.today):'';
+     state.revision=String(d.revision||'');state.today=String(d.today||'');state.dutyDate=String(d.duty_date||state.today);el('codDayLabel').textContent=state.dutyDate?'Business Date: '+shortDate(state.dutyDate):'';
      renderEmployees();renderGuns();renderActive();
      if(!state.shifts.length)msg('codNotice','No active Work Shift is configured for this branch. Configure a shift before giving duty.');
-     else if(!state.employees.some(p=>p.attendance_status===1))msg('codNotice','No employees are marked Present for '+state.today+'. Mark attendance before giving duty.');
+     else if(!state.employees.some(p=>p.attendance_status===1))msg('codNotice','No employees are marked Present for '+state.dutyDate+'. Mark attendance before giving duty.');
+     else if(state.guns.length&&!state.guns.some(g=>!gunConflict(g)))msg('codNotice','No additional guns available for this shift. Continue an existing duty or select another shift.');
      icons();
-   }catch(e){msg('codNotice',e.message||'Unable to load cashier duty.');toast(e.message||'Unable to load.','danger');}
-   finally{setBusy(false);if(!historyAutoOpened && location.hash==='#duty-history' && allowed(45)){historyAutoOpened=true;window.location.replace('cashier-duty-history.php');}}
+   }catch(e){if(sequence!==loadSequence)return;state.duties=[];state.revision='';el('codActiveBody').replaceChildren(node('div','cod-empty','Unable to load duties for the selected Working Date.'));msg('codNotice',e.message||'Unable to load cashier duty.');toast(e.message||'Unable to load.','danger');}
+   finally{if(sequence===loadSequence){setBusy(false);if(!historyAutoOpened && location.hash==='#duty-history' && allowed(45)){historyAutoOpened=true;window.location.replace('cashier-duty-history.php');}}}
  }
- async function submit(op,extra){setBusy(true);try{const r=await App.api('api/cashiers-on-duty.php',{method:'POST',body:Object.assign({operation:op,revision:state.revision},extra)});
+ async function submit(op,extra){if(AppRuntime.workingDate()!==state.dutyDate){toast('Working Date changed. Reload before saving.','danger');return false;}setBusy(true);try{const r=await App.api('api/cashiers-on-duty.php',{method:'POST',body:Object.assign({operation:op,revision:state.revision,duty_date:state.dutyDate},extra)});
      toast(r.message);await load();return true;
-   }catch(e){toast(e.message||'Unable to save.','danger');return false;}finally{setBusy(false);}}
- async function assign(){const cashier=document.querySelector('input[name="codCashier"]:checked');if(!cashier){toast('Select an employee marked Present for today.','warning');return;}
-   const staff=state.employees.find(p=>p.ref===cashier.value);
-   if(!staff||staff.attendance_status!==1){toast('Mark the employee Present in Attendance Management before assigning guns.','warning');return;}
-   const shift=Number(el('codShift').value);if(!shift){toast('Select a shift.','warning');return;}
-   const guns=[...document.querySelectorAll('.cod-gun-check:checked')].map(check=>{
+   }catch(e){msg('codNotice',e.message||'Unable to save.');toast(e.message||'Unable to save.','danger');return false;}finally{setBusy(false);}}
+ async function assign(){const staff=selectedEmployee();if(!staff){toast('Select a cashier.','warning');return;}
+   if(AppRuntime.workingDate()!==state.dutyDate){toast('Working Date changed. Refresh before continuing.','warning');return;}
+   const existing=matchingDuty(staff);
+   const guns=[...document.querySelectorAll('.cod-gun-check:checked')].filter(check=>!check.disabled).map(check=>{
       const input=[...document.querySelectorAll('.cod-gun-reading')].find(x=>x.dataset.ref===check.dataset.ref);
       return {ref:check.dataset.ref,opening:input?input.value:''};
-   });if(!guns.length){toast('Select at least one gun.','warning');return;}
-   if(!window.confirm('Give duty to this cashier for '+guns.length+' selected gun(s)?'))return;
-   await submit('give_duty',{employee_ref:cashier.value,shift_id:shift,guns});
+   });
+   if(existing&&!guns.length){window.location.href='cashier-shift-closing.php?shift_ref='+encodeURIComponent(existing.ref);return;}
+   if(!allowed(25)){toast('You do not have permission to assign guns.','warning');return;}
+   if(staff.attendance_status!==1){toast('Mark the employee Present in Attendance Management before assigning guns.','warning');return;}
+   const shift=Number(el('codShift').value);if(!shift){toast('Select a shift.','warning');return;}
+   if(!validWindow()){toast('Invalid shift period. Correct the start/end times in Work Shift settings.','danger');return;}
+   const conflict=staffConflict(staff);if(conflict){toast(conflict,'danger');return;}
+   if(!guns.length){toast('Select at least one available gun.','warning');return;}
+   if(!window.confirm(existing?'Add '+guns.length+' available gun(s) to existing Duty #'+existing.id+'?':'Give duty to this cashier for '+guns.length+' selected gun(s)?'))return;
+   await submit('give_duty',{employee_ref:staff.ref,shift_id:shift,guns});
  }
  function renderOpening(){const body=el('codOpeningRows');body.replaceChildren();el('codDeleteAll').checked=false;el('codClearPanel').hidden=true;el('codClearText').value='';
    msg('codOpeningError','');state.importReady=false;
@@ -329,11 +377,12 @@ $pageTitle='Cashiers On Duty';
       ['codExcelChoose','click',()=>el('codExcelFile').click()],['codExcelSave','click',saveExcel],
       ['codHistoryRefresh','click',history]];
    for(const [id,type,handler] of events){const target=el(id);if(target)target.addEventListener(type,handler);}
+   el('codShift').addEventListener('change',refreshAvailability);
    el('codDeleteAll').addEventListener('change',()=>{const clear=el('codDeleteAll').checked;el('codClearPanel').hidden=!clear;
      el('codOpeningRows').querySelectorAll('input').forEach(input=>input.disabled=clear);
      el('codOpeningRows').querySelectorAll('select').forEach(select=>select.disabled=clear);});
    el('codExcelFile').addEventListener('change',importExcel);
-   el('codHistoryButton').addEventListener('click',()=>{window.location.href='cashier-duty-history.php';});
+   el('codHistoryButton').addEventListener('click',()=>{window.location.href='cashier-duty-history.php?date='+encodeURIComponent(state.dutyDate||AppRuntime.workingDate());});
    if(!window.App||!window.bootstrap?.Modal){msg('codNotice','Common application or Bootstrap scripts failed to load.');return;}
    load();icons();
  });

@@ -59,8 +59,8 @@ $headScripts=[
 
 <!-- Single search box alongside report filters: disables the duplicate DataTables search. -->
 <div class="card mb-3"><div class="card-body"><form id="salaryFilters"><div class="row row-cols-1 row-cols-md-2 row-cols-xl-5 g-3 align-items-end">
-  <div class="col"><div class="field mb-0"><label class="form-label" for="salaryFrom">Start Date *</label><input id="salaryFrom" type="date" class="form-control" value="<?php echo web_h(date('Y-m-01')); ?>" required></div></div>
-  <div class="col"><div class="field mb-0"><label class="form-label" for="salaryTo">End Date *</label><input id="salaryTo" type="date" class="form-control" value="<?php echo web_h(date('Y-m-d')); ?>" required></div></div>
+  <div class="col"><div class="field mb-0"><label class="form-label" for="salaryFrom">Start Date *</label><input id="salaryFrom" type="date" class="form-control" data-working-date-default="month" value="<?php echo web_h(date('Y-m-01')); ?>" required></div></div>
+  <div class="col"><div class="field mb-0"><label class="form-label" for="salaryTo">End Date *</label><input id="salaryTo" type="date" class="form-control" data-working-date-default="day" value="<?php echo web_h(date('Y-m-d')); ?>" required></div></div>
   <div class="col"><div class="field mb-0"><label class="form-label" for="salaryStaff">Staff Name</label><select id="salaryStaff" class="form-select"><option value="">All Staff</option></select></div></div>
   <div class="col"><div class="field mb-0"><label class="form-label" for="salarySearch">Search Ledger</label><input id="salarySearch" class="form-control" type="search" autocomplete="off" placeholder="Staff, narration, date..." aria-label="Search salary ledger rows"></div></div>
   <div class="col"><button type="submit" class="btn btn-primary"><i data-lucide="search"></i> Show Report</button></div>
@@ -152,7 +152,7 @@ document.addEventListener('DOMContentLoaded', function(){
   function openModal(id,formId){
     if(!window.bootstrap||!bootstrap.Modal){notify('Bootstrap modal library could not be loaded.');return;}
     var form=el(formId);form.reset();
-    var day=(id==='salaryOpeningModal')?new Date(el('salaryFrom').value+'T12:00:00'):new Date();
+    var day=(id==='salaryOpeningModal')?new Date(el('salaryFrom').value+'T12:00:00'):new Date(AppRuntime.workingDate()+'T12:00:00');
     if(id==='salaryOpeningModal')day.setDate(day.getDate()-1);
     form.elements.date.value=day.getFullYear()+'-'+String(day.getMonth()+1).padStart(2,'0')+'-'+String(day.getDate()).padStart(2,'0');
     setFormEmployee(form,el('salaryStaff').value);

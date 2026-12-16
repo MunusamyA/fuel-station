@@ -18,7 +18,7 @@ function ol_money($v, bool $allowZero = false): string {
     if ($c<($allowZero?0:1) || $c>99999999999999) ol_fail('Amount is outside the allowed range.');
     return number_format($c/100,2,'.','');
 }
-function ol_cents($x): int { return (int)round((float)$x*100); }
+function ol_cents($x): int { return erp_calc_cents((float)$x); }
 function ol_clean($v, int $max): string {
     if (!is_scalar($v) && $v!==null) ol_fail('Invalid text.');
     $s=trim((string)($v??''));
@@ -34,9 +34,9 @@ function ol_branch(array $user, PDO $db): array {
     if ($company<1) ol_fail('Business branch not active.',403);
     return [$branch,$company];
 }
-function ol_day(PDO $db,int $branch): array {
-    $q=$db->prepare('SELECT id,business_date FROM operational_days WHERE branch_id=? AND status=1 ORDER BY business_date DESC,id DESC LIMIT 1 FOR UPDATE');
-    $q->execute([$branch]); $row=$q->fetch(PDO::FETCH_ASSOC);
+function ol_day(PDO $db,int $branch,?string $date=null): array {
+    $q=$db->prepare('SELECT id,business_date FROM operational_days WHERE branch_id=? AND status=1'.($date!==null?' AND business_date=?':'').' ORDER BY business_date DESC,id DESC LIMIT 1 FOR UPDATE');
+    $q->execute($date!==null?[$branch,$date]:[$branch]); $row=$q->fetch(PDO::FETCH_ASSOC);
     if (!$row) ol_fail('Open your operational day before posting a loan payment.',409);
     return $row;
 }
@@ -82,7 +82,7 @@ function ol_list(PDO $db,int $branch,int $company,string $from,string $to,int $p
     foreach ($results as $r) {
        $r['party_ref']=encryptReference('loan-party',(int)$r['party_id']);
        $principal=ol_cents($r['amount']);$interest=ol_cents($r['interest_amount']);
-       $final=$principal+$interest;$received=ol_cents($r['paid_amount']);$pending=max(0,$final-$received);
+       $final=erp_calc_loan_total_cents($principal,$interest);$received=ol_cents($r['paid_amount']);$pending=erp_calc_due_cents($final,$received);
        if ($pending===0) continue;
        $r['loan_no']='LN-'.str_replace('-','',$r['entry_date']).'-'.str_pad((string)$r['id'],5,'0',STR_PAD_LEFT);
        $r['final_amount']=number_format($final/100,2,'.','');
@@ -119,7 +119,7 @@ try {
     if ($method!=='POST') ol_fail('Unsupported method.',405);
     if ($op==='pay_loan') {
        $id=(int)($input['loan_id']??0);$amount=ol_money($input['amount']??null);
-       $date=ol_date($input['payment_date']??'');$methodId=(int)($input['payment_method_id']??0);
+       $date=ol_date($input['payment_date']??'');if($date>(new DateTimeImmutable('now',new DateTimeZone('Asia/Kolkata')))->format('Y-m-d'))ol_fail('Payment date cannot be in the future.');$methodId=(int)($input['payment_method_id']??0);
        $ref=ol_clean($input['reference_no']??'',100);$note=ol_clean($input['notes']??'',500);
        $token=trim((string)($input['request_token']??''));
        if (!preg_match('/^[a-f0-9-]{36}$/iD',$token)) ol_fail('Invalid payment token. Reload and try again.');
@@ -130,7 +130,7 @@ try {
        $db->beginTransaction();
        try {
           $loan=ol_loan($db,$branch,$id,true);
-          $day=ol_day($db,$branch);
+          $day=ol_day($db,$branch,$date);
           if ($date!==$day['business_date']) ol_fail('Loan payment date must match the open business date.',409);
           if ($date<$loan['entry_date']) ol_fail('Payment date cannot be earlier than loan date.',409);
           if (!(int)$loan['party_status']) ol_fail('Reactivate this loan party before receiving or making a payment.',409);

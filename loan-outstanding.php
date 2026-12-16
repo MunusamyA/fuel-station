@@ -81,7 +81,7 @@ async function load(){clearError();const query=new URLSearchParams({view:'outsta
 async function loadAddLoanAccess(){try{const r=await App.api('api/loans.php?view=parties');const d=r.data||{};partyPermissions=(d.allowed_actions||[]).map(Number);LoanForms.setData(d.parties||[],d.payment_methods||[],partyPermissions,d.business_date||'');}
  catch(e){partyPermissions=[];E('olAddLoan').disabled=true;} }
 function openPay(id){const r=selected(id);if(!r||!allowed(11)||!businessDate)return;
-  E('olPayForm').reset();E('olPayId').value=r.id;E('olPayDate').value=businessDate;
+  E('olPayForm').reset();E('olPayId').value=r.id;E('olPayDate').value=AppRuntime.workingDate();
   E('olPayParty').value=r.party_name;E('olPayNumber').value=r.loan_no;E('olPayPending').value=Number(r.pending_amount).toFixed(2);
   E('olPayAmount').value='';E('olPayToken').value=token();modals.olPaymentModal.show();}
 function openEdit(id){const r=selected(id);if(!r||!allowed(3))return;
@@ -115,7 +115,7 @@ function wire(){E('olFilterForm').addEventListener('submit',ev=>{ev.preventDefau
  document.addEventListener('loans:changed',()=>load().catch(error));
 }
 document.addEventListener('DOMContentLoaded',async()=>{if(!window.App||!window.AppDataTable?.ensureAvailable?.()||!window.bootstrap?.Modal)return;
- const today=new Date(),date=y=>[y.getFullYear(),String(y.getMonth()+1).padStart(2,'0'),String(y.getDate()).padStart(2,'0')].join('-');
+ const today=new Date(AppRuntime.workingDate()+'T12:00:00'),date=y=>[y.getFullYear(),String(y.getMonth()+1).padStart(2,'0'),String(y.getDate()).padStart(2,'0')].join('-');
  E('olTo').value=date(today);E('olFrom').value=date(new Date(today.getFullYear(),today.getMonth(),1));
  ['olPaymentModal','olEditModal'].forEach(id=>modals[id]=bootstrap.Modal.getOrCreateInstance(E(id),{backdrop:'static'}));
  E('olAddLoan').disabled=true;initTable();wire();await loadAddLoanAccess();try{await load();}catch(e){error(e);}icons();

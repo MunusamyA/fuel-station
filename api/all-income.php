@@ -200,7 +200,7 @@ function ai_report(PDO $db,int $branch,array $filters):array {
     $sql.=' ORDER BY r.income_date DESC,r.id DESC LIMIT 5001';
     $q=$db->prepare($sql);$q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
     if(count($rows)>5000)ai_fail('More than 5,000 receipts match. Narrow the date range.',409);
-    $total=0;$count=0;foreach($rows as &$r){$r['id']=(int)$r['id'];$r['amount']=(float)$r['amount'];$r['status']=(int)$r['status'];if($r['status']===1){$total+=(int)round($r['amount']*100);$count++;}}unset($r);
+    $total=0;$count=0;foreach($rows as &$r){$r['id']=(int)$r['id'];$r['amount']=(float)$r['amount'];$r['status']=(int)$r['status'];if($r['status']===1){$total+=erp_calc_cents($r['amount']);$count++;}}unset($r);
     return ['rows'=>$rows,'total'=>round($total/100,2),'count'=>$count];
 }
 

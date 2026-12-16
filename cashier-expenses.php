@@ -185,8 +185,7 @@ $common='assets/img/common/';
  function setBusy(value){S.busy=value;$('ceShow').disabled=value;const b=$('ceTypeSubmit');if(b)b.disabled=value||!canMaster($('ceEditId').value?3:2);}
  function dates(){
   if(!REPORT)return;
-  const now=new Date(),local=new Date(now.getTime()-now.getTimezoneOffset()*60000);
-  const today=local.toISOString().slice(0,10);
+  const today=AppRuntime.workingDate(),local=new Date(today+'T12:00:00Z');
   const prev=new Date(local);prev.setFullYear(prev.getFullYear()-1);
   $('ceFrom').value=prev.toISOString().slice(0,10);$('ceTo').value=today;
   const dsrDate=new URLSearchParams(location.search).get('date')||'';

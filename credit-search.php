@@ -138,7 +138,7 @@ async function search(){
  finally{btn.disabled=false;}
 }
 async function boot(){
- E('crsTo').value=today();E('crsFrom').value=moveDays(today(),-365);
+ E('crsTo').value=AppRuntime.workingDate();E('crsFrom').value=moveDays(AppRuntime.workingDate(),-365);
  try{const result=await App.api('api/credit-search.php?view=options');const data=result.data||{};
   state.allowed=(data.allowed_actions||[]).map(Number);
   if(E('crsCustomer')){

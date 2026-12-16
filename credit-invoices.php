@@ -108,7 +108,7 @@ const API='api/credit-invoices.php',VIEW=<?=json_encode($pageView)?>,REF=<?=json
 const E=id=>document.getElementById(id),$=window.jQuery;
 const money=v=>'₹'+Number(v||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const now=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+const now=()=>AppRuntime.workingDate();
 const setError=msg=>{let n=E('ciError');n.hidden=!msg;n.textContent=msg||'';if(msg)n.scrollIntoView({block:'nearest'});};
 const notify=msg=>{let n=E('ciSuccess');n.hidden=!msg;n.textContent=msg||'';};
 const icons=()=>window.lucide?.createIcons?.();
@@ -134,6 +134,9 @@ function sl(_d,_t,_r,m){return m.row+m.settings._iDisplayStart+1;}
 function openBill(ref){location.href='credit-invoices.php?view=bill&ref='+encodeURIComponent(ref);}
 function openLetter(ref){location.href='credit-invoices.php?view=letter&ref='+encodeURIComponent(ref);}
 function initList(){customerOpts('ciCustomer');E('ciFrom').value=isoShift(now(),-365);E('ciTo').value=now();
+ const filters=new URLSearchParams(location.search),from=filters.get('from'),to=filters.get('to');
+ const validDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'')&&v>='2000-01-01'&&v<=AppRuntime.actualToday()&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+ if(validDate(from)&&validDate(to)&&from<=to){E('ciFrom').value=from;E('ciTo').value=to;E('ciBillType').value='all';}
  state.table=tableInit('ciInvoiceTable',[
  {data:null,orderable:false,render:sl},{data:'document_no',render:v=>esc(v)},{data:'invoice_date'},{data:'customer_name',render:(v,t)=>t==='display'?'<div class="ui-visual-customer"><img src="assets/img/common/customer.webp" alt="" aria-hidden="true"><span>'+esc(v)+'</span></div>':esc(v)},
  {data:'bill_total',className:'text-end',render:(v,t)=>t==='display'?money(v):Number(v)},
@@ -208,7 +211,7 @@ async function initLetter(){try{const x=await get('letter',{ref:REF});state.lett
  E('ciLetterEmail').disabled=!can(19);E('ciLetterEmail').onclick=()=>{E('ciEmailTo').value='';modal('ciEmailModal').show();};
  E('ciEmailForm').onsubmit=e=>submitForm(e,'email_letter',{ref:REF,email:E('ciEmailTo').value},'ciEmailModal',()=>notify('Covering letter email sent.'));
  }catch(e){setError(e.message||'Unable to load covering letter.');}}
-async function boot(){try{state.options=await get('bootstrap');
+async function boot(){try{state.options=await get('bootstrap',REF&&['list','create','letters'].includes(VIEW)?{customer_ref:REF}:{});
  fillSelect('ciPaymentEmployee',state.options.employees||[],'Select Employee',x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>');
  fillSelect('ciPaymentMethod',(state.options.payment_methods||[]).filter(x=>x.method_code!=='CHEQUE'),'Select Payment Mode',x=>'<option value="'+x.id+'">'+esc(x.method_name)+'</option>');
  if(VIEW==='list')initList();else if(VIEW==='create')initCreate();else if(VIEW==='bill')initBill();else if(VIEW==='letters')initLetters();else if(VIEW==='letter')initLetter();icons();

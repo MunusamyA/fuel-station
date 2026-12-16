@@ -1,8 +1,46 @@
 <?php /** Lubes inventory Bootstrap modals; events live in lubes-inventory.php. */ ?>
+<style>
+/* Keep the bulk-add form inside the viewport; only the rows area scrolls. */
+#lubeBulkModal .modal-content {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    max-height: 100%;
+    overflow: hidden;
+}
+#lubeBulkModal .modal-header,
+#lubeBulkModal .modal-footer {
+    flex: 0 0 auto;
+}
+#lubeBulkForm {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+    margin: 0;
+}
+#lubeBulkForm > .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+}
+#lubeBulkForm > .modal-footer {
+    flex-wrap: wrap;
+}
+#lubeBulkForm #lubeBulkRowAdd {
+    margin-inline-end: auto;
+}
+@media (max-width: 575.98px) {
+    #lubeBulkForm .table-scroll table { min-width: 320px; }
+}
+</style>
 <div class="modal fade" id="lubeBulkModal" tabindex="-1" aria-labelledby="lubeBulkTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg"><div class="modal-content">
 <div class="modal-header"><div><h5 class="modal-title" id="lubeBulkTitle">Add New Lube Types</h5><p class="small text-body-secondary mb-0">Enter up to 20 products; empty rows are ignored. Stock starts at zero.</p></div><button class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
-<form id="lubeBulkForm"><div class="modal-body"><div class="table-scroll"><table class="table table-sm align-middle"><thead><tr><th>SL No</th><th>Lubes Name</th><th>Selling Price (MRP)</th></tr></thead><tbody id="lubeBulkRows"></tbody></table></div><button type="button" class="btn btn-outline-secondary btn-sm" id="lubeBulkRowAdd"><i data-lucide="plus"></i> Add Row</button></div>
-<div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit"><i data-lucide="save"></i> Save Lubes</button></div></form></div></div></div>
+<form id="lubeBulkForm"><div class="modal-body"><div class="table-scroll"><table class="table table-sm align-middle"><thead><tr><th>SL No</th><th>Lubes Name</th><th>Selling Price (MRP)</th></tr></thead><tbody id="lubeBulkRows"></tbody></table></div></div>
+<div class="modal-footer"><button type="button" class="btn btn-outline-secondary btn-sm" id="lubeBulkRowAdd"><i data-lucide="plus"></i> Add Row</button><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit"><i data-lucide="save"></i> Save Lubes</button></div></form></div></div></div>
 
 <div class="modal fade" id="lubeEditModal" tabindex="-1" aria-labelledby="lubeEditTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg"><div class="modal-content">
 <div class="modal-header"><h5 class="modal-title" id="lubeEditTitle">Edit Lube</h5><button class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>

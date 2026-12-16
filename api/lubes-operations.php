@@ -42,7 +42,7 @@ function lo_stock_locked(PDO $db,int $branch,int $id,int $loc):array {
     return $s->fetch(PDO::FETCH_ASSOC) ?: ['quantity'=>0,'average_cost'=>0];
 }
 function lo_movement(PDO $db,int $branch,int $product,int $loc,string $day,int $kind,string $reference,float $delta,float $unitCost,int $actor,string $note=''):void {
-    $row=lo_stock_locked($db,$branch,$product,$loc);$after=round((float)$row['quantity']+$delta,3);
+    $row=lo_stock_locked($db,$branch,$product,$loc);$after=erp_calc_stock_after((float)$row['quantity'],$delta);
     if($after<0)lo_fail('Insufficient '.($loc===2?'Table':'Godown').' stock for this sale or transfer.');
     $db->prepare('UPDATE lube_location_stock SET quantity=? WHERE branch_id=? AND product_id=? AND location_type=?')->execute([$after,$branch,$product,$loc]);
     $db->prepare('INSERT INTO lube_stock_movements(branch_id,product_id,location_type,movement_date,movement_type,reference_no,quantity_delta,quantity_after,unit_cost,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
@@ -101,7 +101,7 @@ function lo_credit_report(PDO $db,int $branch,int $supplierId,string $from,strin
     $balance=$opening; $purchases=0.0;$payments=0.0;$dueAdjust=0.0;$excessAdjust=0.0;
     foreach($rows as &$r){
         $r['debit']=round((float)$r['debit'],2);$r['credit']=round((float)$r['credit'],2);
-        $balance=round($balance+$r['debit']-$r['credit'],2);$r['balance']=$balance;
+        $balance=erp_calc_balance($balance,$r['debit'],$r['credit']);$r['balance']=$balance;
         if($r['kind']==='purchase')$purchases+=$r['debit'];
         elseif($r['kind']==='payment')$payments+=$r['credit'];
         elseif($r['kind']==='opening_due')$dueAdjust+=$r['debit'];
@@ -276,7 +276,7 @@ try {
      foreach($items as $id=>$item){$p=lo_product($db,$branch,$id,true);$stock=lo_stock_locked($db,$branch,$id,2);
        if((float)$stock['quantity']+0.00001<$item['qty'])lo_fail('Insufficient Table stock for '.$p['name'].'. Available: '.$stock['quantity']);
        // Selling Price/MRP is customer payable (GST-inclusive), not taxable before GST.
-       $total=round($item['qty']*$item['rate'],2);$taxable=round($total/(1+(float)$p['tax_rate']/100),2);$tax=round($total-$taxable,2);
+       $total=erp_calc_line_amount($item['qty'],$item['rate']);$taxable=erp_calc_inclusive_taxable($total,(float)$p['tax_rate']);$tax=erp_calc_money_difference($total,$taxable);
        $clean[]=['id'=>$id,'qty'=>$item['qty'],'rate'=>$item['rate'],'mode'=>$item['mode'],'taxable'=>$taxable,'gst'=>$tax,'gst_rate'=>(float)$p['tax_rate'],'total'=>$total,'cost'=>(float)$stock['average_cost']];$sum+=$total;$taxSum+=$tax;
      }
      $ref='LS-'.date('ymd').'-'.strtoupper(bin2hex(random_bytes(4)));
@@ -308,13 +308,13 @@ try {
      // Locks supplier row first to serialize credit balance operations.
      lo_supplier($db,$branch,$supplier,true);
      $clean=[];$net=0;$tax=0;
-     foreach($items as $id=>$r){$p=lo_product($db,$branch,$id,true);$qty=round($r['boxes']*(int)$p['pieces_per_box']+$r['pieces'],3);
+     foreach($items as $id=>$r){$p=lo_product($db,$branch,$id,true);$qty=erp_calc_pack_quantity($r['boxes'],(int)$p['pieces_per_box'],$r['pieces']);
        if($qty<=0)lo_fail('Enter purchase quantity for '.$p['name']);if($r['rate']<=0)lo_fail('Enter purchase price for '.$p['name']);
-       $gross=round($qty*$r['rate'],2);if($r['discount']>$gross)lo_fail('Discount cannot exceed amount for '.$p['name']);
-       $taxable=round($gross-$r['discount'],2);$rate=$custom?$cgst+$sgst:(float)$p['tax_rate'];$gst=round($taxable*$rate/100,2);
+       $gross=erp_calc_line_amount($qty,$r['rate']);if($r['discount']>$gross)lo_fail('Discount cannot exceed amount for '.$p['name']);
+       $taxable=erp_calc_discounted($gross,$r['discount']);$rate=$custom?$cgst+$sgst:(float)$p['tax_rate'];$gst=erp_calc_tax($taxable,$rate);
        $clean[]=['id'=>$id,'boxes'=>$r['boxes'],'pieces'=>$r['pieces'],'qty'=>$qty,'rate'=>$r['rate'],'discount'=>$r['discount'],'taxable'=>$taxable,'gst'=>$gst,'tax_rate'=>$rate];$net+=$taxable;$tax+=$gst;
      }
-     $net=round($net,2);$tax=round($tax,2);$pre=round($net+$tax,2);$total=$round?round($pre,0):$pre;$roundDifference=round($total-$pre,2);
+     $invoice=erp_calc_invoice_total($net,$tax,$round);$net=$invoice['net'];$tax=$invoice['tax'];$pre=$invoice['pre'];$total=$invoice['total'];$roundDifference=$invoice['round_difference'];
      $s=$db->prepare('INSERT INTO lube_purchases(branch_id,supplier_id,supplier_name,invoice_no,purchase_date,purchase_kind,location_type,payment_mode,taxable,gst_amount,grand_total,round_off,notes,created_by) VALUES(?,?,?,?,?,2,?,?,?,?,?,?,?,?)');
      $s->execute([$branch,$supplier,$sup['name'],$inv,$day,$loc,$mode,$net,$tax,$total,$roundDifference,$note?:null,$actor]);$pid=(int)$db->lastInsertId();
      $s=$db->prepare('INSERT INTO lube_purchase_lines(purchase_id,product_id,boxes,loose_pieces,total_pieces,purchase_rate,discount_amount,taxable,gst_rate,gst_amount,line_total) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
@@ -322,7 +322,7 @@ try {
        // Average cost of both branch locations is recalculated from their combined stock.
        $g=lo_stock_locked($db,$branch,$r['id'],1);$t=lo_stock_locked($db,$branch,$r['id'],2);$prior=(float)$g['quantity']+(float)$t['quantity'];
        $oldCost=$prior>0?((float)$g['average_cost']*(float)$g['quantity']+(float)$t['average_cost']*(float)$t['quantity'])/$prior:0;
-       $avg=round(($prior*$oldCost+$r['taxable'])/($prior+$r['qty']),4);
+       $avg=erp_calc_weighted_purchase_cost($prior,$oldCost,$r['taxable'],$r['qty']);
        $db->prepare('UPDATE lube_location_stock SET average_cost=? WHERE branch_id=? AND product_id=?')->execute([$avg,$branch,$r['id']]);
        lo_movement($db,$branch,$r['id'],$loc,$day,2,'PUR-'.$pid,$r['qty'],$r['taxable']/$r['qty'],$actor,$note);
      }

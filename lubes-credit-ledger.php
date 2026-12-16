@@ -69,8 +69,8 @@ $headScripts = [
 <div class="card mb-3"><div class="card-body">
  <form id="ledgerFilters">
   <div class="row row-cols-1 row-cols-md-2 row-cols-xl-5 g-3 align-items-end">
-   <div class="col"><label class="form-label" for="creditFrom">Start Date *</label><input id="creditFrom" type="date" class="form-control" value="<?php echo web_h(date('Y-m-01')); ?>" required></div>
-   <div class="col"><label class="form-label" for="creditTo">End Date *</label><input id="creditTo" type="date" class="form-control" value="<?php echo web_h(date('Y-m-d')); ?>" required></div>
+   <div class="col"><label class="form-label" for="creditFrom">Start Date *</label><input id="creditFrom" type="date" class="form-control" data-working-date-default="month" value="<?php echo web_h(date('Y-m-01')); ?>" required></div>
+   <div class="col"><label class="form-label" for="creditTo">End Date *</label><input id="creditTo" type="date" class="form-control" data-working-date-default="day" value="<?php echo web_h(date('Y-m-d')); ?>" required></div>
    <div class="col"><label class="form-label" for="creditSupplier">Vendor Name</label><select id="creditSupplier" class="form-select"><option value="">All Vendors</option></select></div>
    <div class="col"><label class="form-label" for="creditSearch">Search Ledger</label><input id="creditSearch" type="search" class="form-control" placeholder="Search transaction..."></div>
    <div class="col"><button type="submit" class="btn btn-primary"><i data-lucide="search"></i> Show Report</button></div>

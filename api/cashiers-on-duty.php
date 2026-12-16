@@ -2,12 +2,61 @@
 /** Fuel Station ERP | Cashiers On Duty. Existing operational_days / employee_shifts / gun_assignments are authoritative. */
 declare(strict_types=1);
 require_once dirname(__DIR__).'/include/bootstrap.php';
+/** Local duty-period helpers using the existing working date and shift master. */
+function duty_period_end(string $date,string $start,string $endDate,string $endTime): string {
+    $d=DateTimeImmutable::createFromFormat('!Y-m-d',$endDate);
+    if(!$d || $d->format('Y-m-d')!==$endDate || !preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/D',$endTime)) throw new RuntimeException('Choose a valid shift closing date and time.',422);
+    $end=$endDate.' '.$endTime.(strlen($endTime)===5?':00':'');
+    if($end<=$start || $endDate<$date || $endDate>(new DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d') || (new DateTimeImmutable($end))->getTimestamp()-(new DateTimeImmutable($start))->getTimestamp()>86400) throw new RuntimeException('Planned closing must be after opening, within 24 hours. Select the next date for night shift.',422);
+    return $end;
+}
+
+function duty_period_default(string $date,string $configuredStart,string $configuredEnd): string {
+    $day=new DateTimeImmutable($date);
+    if($configuredEnd<=$configuredStart)$day=$day->modify('+1 day');
+    return $day->format('Y-m-d').' '.(strlen($configuredEnd)===5?$configuredEnd.':00':$configuredEnd);
+}
+
+function duty_period_overlap(string $start,string $end,string $otherStart,?string $otherEnd): bool {
+    return $otherStart<$end && ($otherEnd===null || $otherEnd>$start);
+}
+
+function duty_meter_compare(string $a,string $b): int {
+    // Readings are DECIMAL with 3 places; avoid float precision loss.
+    $norm=static function(string $v):string{[$n,$f]=array_pad(explode('.',$v,2),2,'');return str_pad(ltrim($n,'0'),18,'0',STR_PAD_LEFT).str_pad(substr($f,0,3),3,'0');};
+    return strcmp($norm($a),$norm($b));
+}
+
+function duty_shift_end_sql(string $alias='es'): string {
+    if(!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/D',$alias)) throw new InvalidArgumentException('Invalid SQL alias');
+    $end='TIMESTAMP(DATE_ADD(dp_od.business_date, INTERVAL (dp_ws.end_time <= dp_ws.start_time) DAY), dp_ws.end_time)';
+    return '(SELECT '.$end.' FROM operational_days dp_od JOIN work_shifts dp_ws ON dp_ws.id='.$alias.'.work_shift_id AND dp_ws.branch_id=dp_od.branch_id WHERE dp_od.id='.$alias.'.operational_day_id AND dp_ws.start_time IS NOT NULL AND dp_ws.end_time IS NOT NULL AND dp_ws.end_time<>dp_ws.start_time AND '.$end.' > '.$alias.'.started_at AND DATE('.$alias.'.started_at)=dp_od.business_date)';
+}
+
+/** Local cashier duty date and fuel rate rules. */
+function duty_now(): string { return (new DateTimeImmutable('now',new DateTimeZone('Asia/Kolkata')))->format('Y-m-d H:i:s'); }
+function duty_stamp(string $date,mixed $time,bool $closing=false): string {
+    $now=duty_now();
+    if ($time===null || $time==='') $stamp=$date===substr($now,0,10)?$now:$date.($closing?' 23:59:59':' 00:00:00');
+    else {
+        if (!is_string($time)||!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/D',$time)) throw new RuntimeException('Enter a valid actual duty time.',422);
+        $stamp=$date.' '.$time.(strlen($time)===5?':00':'');
+    }
+    if ($stamp>$now) throw new RuntimeException('Duty date/time cannot be in the future.',422);
+    return $stamp;
+}
+function duty_day_rate(PDO $db,int $branch,int $fuel,string $date): ?array {
+    $q=$db->prepare('SELECT id,rate,effective_at FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at < DATE_ADD(?, INTERVAL 1 DAY) ORDER BY effective_at DESC,id DESC LIMIT 1');
+    $q->execute([$branch,$fuel,$date]);$row=$q->fetch(PDO::FETCH_ASSOC);
+    return $row && (float)$row['rate']>0?$row:null;
+}
 
 function cod_fail(string $message, int $http=422): never { throw new RuntimeException($message,$http); }
 function cod_error(Throwable $e): never {
     if ($e instanceof RuntimeException && $e->getCode()>=400 && $e->getCode()<600) json_error($e->getMessage(),(int)$e->getCode());
-    error_log('Cashiers On Duty: '.$e->getMessage());
-    json_error('Unable to process duty. Check your database schema and PHP logs.',500);
+    $ticket=bin2hex(random_bytes(6));
+    error_log('[Duty '.$ticket.'] '.$e->getMessage().' in '.$e->getFile().':'.$e->getLine());
+    json_error('Cashier duty server error (api/cashiers-on-duty.php). Reference: '.$ticket.'. Contact support with this reference.',500);
 }
 function cod_day(): string { return (new DateTimeImmutable('now',new DateTimeZone('Asia/Kolkata')))->format('Y-m-d'); }
 function cod_scope(PDO $db,array $user,bool $lock=false): array {
@@ -58,13 +107,37 @@ function cod_avatar(mixed $json): ?string {
     }
     return null;
 }
-function cod_data(PDO $db,int $branch,int $company,bool $lock=false): array {
+function cod_existing_duty(array $employee,string $date,int $shiftId,string $start,string $end): ?int {
+        $employeeShiftId=null;
+        foreach($employee['history'] as $row){
+            $same=(string)$row['business_date']===$date && (int)$row['work_shift_id']===$shiftId;
+            if($same && (int)$row['status']===1 && $row['ended_at']===null && $row['started_at']===$start && $row['period_end']===$end){
+                if($employeeShiftId!==null)cod_fail('Multiple active duties for '.$employee['name'].' on '.$date.'. Review Duty History.',409);
+                $employeeShiftId=(int)$row['id'];continue;
+            }
+            if($same || duty_period_overlap($start,$end,$row['started_at'],$row['period_end']))cod_fail($employee['name'].': duty #'.$row['id'].' already exists for this shift or overlaps the requested period. Open the existing duty or review Duty History.',409);
+        }
+    return $employeeShiftId;
+}
+function cod_existing_gun(array $gun,?int $employeeShiftId,string $start,string $end): ?array {
+            $own=null;
+            foreach($gun['history'] as $h){
+                if($employeeShiftId!==null && (int)$h['employee_shift_id']===$employeeShiftId){
+                    if($own!==null || (int)$h['assignment_status']!==1 || $h['ended_at']!==null)cod_fail($gun['name'].': assignment in duty #'.$employeeShiftId.' is not a single active assignment. Review Duty History.',409);
+                    $own=$h;continue;
+                }
+                if(duty_period_overlap($start,$end,$h['started_at'],$h['period_end']))cod_fail($gun['name'].' - '.$gun['fuel_name'].': already assigned to '.$h['cashier'].' (duty #'.$h['employee_shift_id'].', '.$h['started_at'].' to '.($h['period_end']??'unknown legacy closing').'). Select another gun or shift.',409);
+            }
+    return $own;
+}
+function cod_data(PDO $db,int $branch,int $company,bool $lock=false,?string $date=null): array {
+    $date=$date??cod_day();
     $employees=$db->prepare('SELECT e.id,e.name,e.employee_code,e.media_files,a.attendance_status,a.day_fraction
         FROM employees e LEFT JOIN employee_attendance a
             ON a.employee_id=e.id AND a.branch_id=e.branch_id
            AND a.record_kind=2 AND a.attendance_date=?
         WHERE e.branch_id=? AND e.status=1 ORDER BY e.name,e.id');
-    $employees->execute([cod_day(),$branch]);$staff=[];
+    $employees->execute([$date,$branch]);$staff=[];
     foreach($employees->fetchAll(PDO::FETCH_ASSOC) as $r)$staff[]=[
         'id'=>(int)$r['id'],'ref'=>encryptReference('employee',(int)$r['id']),
         'name'=>(string)$r['name'],'code'=>(string)$r['employee_code'],'avatar'=>cod_avatar($r['media_files']??null),
@@ -72,9 +145,9 @@ function cod_data(PDO $db,int $branch,int $company,bool $lock=false): array {
         'attendance_status'=>$r['attendance_status']===null?null:(int)$r['attendance_status'],
         'day_fraction'=>$r['day_fraction']===null?null:(int)$r['day_fraction']
     ];
-    $shifts=$db->prepare('SELECT id,shift_name FROM work_shifts WHERE branch_id=? AND status=1 ORDER BY id');
+    $shifts=$db->prepare('SELECT id,shift_name,start_time,end_time FROM work_shifts WHERE branch_id=? AND status=1 ORDER BY id');
     $shifts->execute([$branch]);$shiftList=[];
-    foreach($shifts->fetchAll(PDO::FETCH_ASSOC) as $r)$shiftList[]=['id'=>(int)$r['id'],'name'=>(string)$r['shift_name']];
+    foreach($shifts->fetchAll(PDO::FETCH_ASSOC) as $r)$shiftList[]=['id'=>(int)$r['id'],'name'=>(string)$r['shift_name'],'start_time'=>(string)$r['start_time'],'end_time'=>(string)$r['end_time']];
     $sql='SELECT g.id,g.gun_code,g.fuel_type_id,f.name AS fuel_name,g.opening_meter_value,g.opening_meter_date
         FROM fuel_guns g JOIN fuel_types f ON f.id=g.fuel_type_id AND f.company_id=?
         WHERE g.branch_id=? AND g.status=1 ORDER BY g.id'.($lock?' FOR UPDATE':'');
@@ -90,38 +163,48 @@ function cod_data(PDO $db,int $branch,int $company,bool $lock=false): array {
     $mapq=$db->prepare('SELECT m.id,m.gun_id,m.tank_id,m.started_at FROM fuel_gun_tank_mapping m JOIN fuel_guns g ON g.id=m.gun_id WHERE g.branch_id=? AND m.ended_at IS NULL ORDER BY m.id'.($lock?' FOR UPDATE':''));
     $mapq->execute([$branch]);$maps=[];
     foreach($mapq->fetchAll(PDO::FETCH_ASSOC) as $m){$id=(int)$m['gun_id'];if(isset($maps[$id]))cod_fail('A gun has two active tank mappings. Correct Tank to Guns Mapping.',409);$maps[$id]=['id'=>(int)$m['id'],'tank_id'=>(int)$m['tank_id'],'started_at'=>(string)$m['started_at']];}
-    $activeq=$db->prepare('SELECT ga.id AS assignment_id,ga.gun_id,ga.employee_shift_id,ga.opening_meter_value,es.employee_id,es.started_at
-           FROM gun_assignments ga JOIN employee_shifts es ON es.id=ga.employee_shift_id
-           JOIN operational_days od ON od.id=es.operational_day_id
-           WHERE od.branch_id=? AND ga.status=1 AND ga.ended_at IS NULL AND es.status=1 AND es.ended_at IS NULL ORDER BY ga.id'.($lock?' FOR UPDATE':''));
-    $activeq->execute([$branch]);$active=[];$activeStaff=[];
-    foreach($activeq->fetchAll(PDO::FETCH_ASSOC) as $a){$gid=(int)$a['gun_id'];if(isset($active[$gid]))cod_fail('A gun has multiple active duty assignments. Correct the duty history.',409);
-       $active[$gid]=['assignment_id'=>(int)$a['assignment_id'],'employee_id'=>(int)$a['employee_id'],'employee_shift_id'=>(int)$a['employee_shift_id'],'opening'=>(string)$a['opening_meter_value']];
-       $activeStaff[(int)$a['employee_id']]=true;
-    }
-    $lastq=$db->prepare('SELECT ga.gun_id,ga.closing_meter_value FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id
-       WHERE g.branch_id=? AND ga.ended_at IS NOT NULL AND ga.closing_meter_value IS NOT NULL ORDER BY ga.ended_at DESC,ga.id DESC');
-    $lastq->execute([$branch]);$latest=[];
-    foreach($lastq->fetchAll(PDO::FETCH_ASSOC) as $a){$id=(int)$a['gun_id'];if(!isset($latest[$id]))$latest[$id]=(string)$a['closing_meter_value'];}
+    $historyq=$db->prepare('SELECT ga.id,ga.gun_id,ga.employee_shift_id,ga.started_at,ga.ended_at,COALESCE(ga.ended_at,'.duty_shift_end_sql('es').') AS period_end,ga.opening_meter_value,ga.closing_meter_value,ga.status AS assignment_status,es.status AS duty_status,e.name AS cashier,od.business_date,es.employee_id,es.work_shift_id
+       FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id AND g.branch_id=?
+       JOIN employee_shifts es ON es.id=ga.employee_shift_id JOIN operational_days od ON od.id=es.operational_day_id AND od.branch_id=g.branch_id
+       JOIN employees e ON e.id=es.employee_id AND e.branch_id=g.branch_id WHERE es.status<>3
+       ORDER BY ga.started_at,ga.id');
+    $historyq->execute([$branch]);$history=[];
+    foreach($historyq->fetchAll(PDO::FETCH_ASSOC) as $a)$history[(int)$a['gun_id']][]=$a;
     foreach($guns as &$gun){$id=$gun['id'];$gun['tank_id']=$maps[$id]['tank_id']??null;
-      $gun['active_assignment']=$active[$id]??null;
-      $gun['suggested_reading']=$latest[$id]??$gun['initial_reading'];
+      $rows=$history[$id]??[];$gun['history']=$rows;$gun['last_duty']=$rows?end($rows):null;
+      $gun['active_assignment']=null;$gun['suggested_reading']=($gun['initial_date']===null||$gun['initial_date']<=$date)?$gun['initial_reading']:null;
+      foreach($rows as $a){if($a['ended_at']===null)$gun['active_assignment']=['assignment_id'=>(int)$a['id'],'employee_shift_id'=>(int)$a['employee_shift_id']];
+        if($a['ended_at']!==null&&$a['ended_at']<=$date.' 00:00:00'&&$a['closing_meter_value']!==null)$gun['suggested_reading']=$a['closing_meter_value'];}
     }unset($gun);
-    foreach($staff as &$emp)$emp['on_duty']=isset($activeStaff[$emp['id']]);unset($emp);
-    $actq=$db->prepare('SELECT es.id,es.employee_id,e.name AS employee_name,ws.shift_name,es.started_at,
-       GROUP_CONCAT(CONCAT(g.gun_code," - ",ft.name) ORDER BY g.gun_code SEPARATOR ", ") AS guns
+    $staffq=$db->prepare('SELECT es.id,es.employee_id,es.work_shift_id,es.status,es.started_at,es.ended_at,COALESCE(es.ended_at,'.duty_shift_end_sql('es').') AS period_end,od.business_date FROM employee_shifts es JOIN operational_days od ON od.id=es.operational_day_id WHERE od.branch_id=? AND es.status<>3 ORDER BY es.started_at,es.id');
+    $staffq->execute([$branch]);$staffHistory=[];
+    foreach($staffq->fetchAll(PDO::FETCH_ASSOC) as $row)$staffHistory[(int)$row['employee_id']][]=$row;
+    foreach($staff as &$emp){
+      $rows=$staffHistory[$emp['id']]??[];$emp['history']=$rows;$emp['on_duty']=false;$emp['last_duty']=$rows?end($rows):null;
+      foreach($rows as $row)if((int)$row['status']===1 && $row['ended_at']===null && (string)$row['business_date']===$date){$emp['on_duty']=true;break;}
+    }unset($emp);
+    // A pending duty is defined by its saved status, not whether the shift is in the past.
+    // Do not hide a duty because of missing/changed gun or shift master metadata.
+    $actq=$db->prepare('SELECT es.id,es.employee_id,es.work_shift_id,e.name AS employee_name,ws.shift_name,es.started_at,od.business_date,'.duty_shift_end_sql('es').' AS shift_end_at
        FROM employee_shifts es JOIN operational_days od ON od.id=es.operational_day_id
-       JOIN employees e ON e.id=es.employee_id JOIN work_shifts ws ON ws.id=es.work_shift_id
-       JOIN gun_assignments ga ON ga.employee_shift_id=es.id AND ga.status=1 AND ga.ended_at IS NULL
-       JOIN fuel_guns g ON g.id=ga.gun_id JOIN fuel_types ft ON ft.id=g.fuel_type_id
-       WHERE od.branch_id=? AND es.status=1 AND es.ended_at IS NULL
-       GROUP BY es.id,es.employee_id,e.name,ws.shift_name,es.started_at ORDER BY es.started_at DESC');
-    $actq->execute([$branch]);$duties=[];
-    foreach($actq->fetchAll(PDO::FETCH_ASSOC) as $r)$duties[]=['id'=>(int)$r['id'],'ref'=>encryptReference('employee-shift',(int)$r['id']),
-       'employee_id'=>(int)$r['employee_id'],'name'=>(string)$r['employee_name'],'shift'=>(string)$r['shift_name'],
-       'started_at'=>(string)$r['started_at'],'guns'=>(string)$r['guns'],
+       JOIN employees e ON e.id=es.employee_id AND e.branch_id=od.branch_id
+       LEFT JOIN work_shifts ws ON ws.id=es.work_shift_id AND ws.branch_id=od.branch_id
+       WHERE od.branch_id=? AND od.business_date=? AND es.status=1 AND es.ended_at IS NULL
+       ORDER BY es.started_at DESC,es.id DESC');
+    $actq->execute([$branch,$date]);$duties=[];
+    $gunNames=$db->prepare('SELECT g.gun_code,ft.name AS fuel_name FROM gun_assignments ga
+        JOIN fuel_guns g ON g.id=ga.gun_id AND g.branch_id=?
+        LEFT JOIN fuel_types ft ON ft.id=g.fuel_type_id AND ft.company_id=?
+        WHERE ga.employee_shift_id=? AND ga.status=1 AND ga.ended_at IS NULL ORDER BY g.gun_code,ga.id');
+    foreach($actq->fetchAll(PDO::FETCH_ASSOC) as $r){
+       $gunNames->execute([$branch,$company,(int)$r['id']]);$labels=[];
+       foreach($gunNames->fetchAll(PDO::FETCH_ASSOC) as $g)$labels[]=$g['gun_code'].($g['fuel_name']!==null?' - '.$g['fuel_name']:'');
+       $duties[]=['id'=>(int)$r['id'],'ref'=>encryptReference('employee-shift',(int)$r['id']),
+       'employee_id'=>(int)$r['employee_id'],'work_shift_id'=>(int)$r['work_shift_id'],'name'=>(string)$r['employee_name'],'shift'=>(string)($r['shift_name']??'Unknown shift'),
+       'started_at'=>(string)$r['started_at'],'business_date'=>(string)$r['business_date'],'shift_end_at'=>$r['shift_end_at'],'guns'=>implode(', ',$labels),
        'avatar'=>(static function(array $staff,int $id): ?string {foreach($staff as $employee)if($employee['id']===$id)return $employee['avatar'];return null;})($staff,(int)$r['employee_id'])];
-    return ['employees'=>$staff,'shifts'=>$shiftList,'guns'=>$guns,'tanks'=>$tanks,'active_duties'=>$duties,'today'=>cod_day()];
+    }
+    return ['employees'=>$staff,'shifts'=>$shiftList,'guns'=>$guns,'tanks'=>$tanks,'active_duties'=>$duties,'today'=>cod_day(),'duty_date'=>$date];
 }
 function cod_revision(array $snapshot): string {
     // References from encryptReference() use a fresh random IV on every request.
@@ -130,15 +213,15 @@ function cod_revision(array $snapshot): string {
         $g['id'],$g['name'],$g['fuel_type_id'],$g['tank_id'],
         $g['active_assignment']['assignment_id']??null,
         $g['active_assignment']['employee_shift_id']??null,
-        $g['suggested_reading'],$g['initial_reading'],$g['initial_date']
+        $g['suggested_reading'],$g['initial_reading'],$g['initial_date'],$g['history']
     ],$snapshot['guns']);
     $employees=array_map(static fn(array $e): array => [
-        $e['id'],$e['name'],$e['code'],$e['on_duty'],$e['attendance_status'],$e['day_fraction']
+        $e['id'],$e['name'],$e['code'],$e['on_duty'],$e['attendance_status'],$e['day_fraction'],$e['history']
     ],$snapshot['employees']);
     $shifts=array_map(static fn(array $s): array => [
-        $s['id'],$s['name']
+        $s['id'],$s['name'],$s['start_time'],$s['end_time']
     ],$snapshot['shifts']);
-    return hash('sha256',json_encode([$guns,$employees,$shifts],JSON_THROW_ON_ERROR));
+    return hash('sha256',json_encode([$snapshot['duty_date'],$guns,$employees,$shifts],JSON_THROW_ON_ERROR));
 }
 /** Read-only closing snapshot from real active assignments, never guessed from UI IDs. */
 function cod_close_preview(PDO $db,int $branch,int $sessionId): array {
@@ -198,6 +281,7 @@ function cod_audit(array $access,int $branch,int $company,int $action,array $new
 
 $method=request_method();
 if($method==='GET'){
+    header('Cache-Control: private, no-store, max-age=0');
     $op=(string)($_GET['operation']??'list');
     $perm=match($op){'history'=>ACTION_VIEW_HISTORY,'close_preview'=>ACTION_FINALIZE,default=>ACTION_VIEW};
     $access=require_permission('cashiers-on-duty.php',$perm);
@@ -210,7 +294,8 @@ if($method==='GET'){
           json_success('Closing readings loaded.',$preview);
       }
       if($op!=='list')cod_fail('Unknown operation.');
-      $snapshot=cod_data($db,$branch,$company);$snapshot['revision']=cod_revision($snapshot);
+      $date=cod_date($_GET['duty_date']??cod_day());
+      $snapshot=cod_data($db,$branch,$company,false,$date);$snapshot['revision']=cod_revision($snapshot);
       $snapshot['allowed_actions']=array_map('intval',$access['actions']);
       json_success('Cashier duty loaded.',$snapshot);
     }catch(Throwable $e){cod_error($e);}
@@ -222,66 +307,84 @@ if(!$permission)json_error('Unknown duty action.',422);
 $access=require_permission('cashiers-on-duty.php',$permission);$db=db();
 try {
     $db->beginTransaction();[$branch,$company]=cod_scope($db,$access['user'],true);
-    $snapshot=cod_data($db,$branch,$company,true);cod_check_revision($data,$snapshot);
+    $date=cod_date($data['duty_date']??cod_day());
+    $snapshot=cod_data($db,$branch,$company,true,$date);cod_check_revision($data,$snapshot);
     $availableGuns=[];foreach($snapshot['guns'] as $g)$availableGuns[$g['id']]=$g;
     if($op==='give_duty') {
         $employeeId=decryptReference((string)($data['employee_ref']??''),'employee');
         $staff=array_column($snapshot['employees'],null,'id');if(!isset($staff[$employeeId]))cod_fail('Select an active cashier in your branch.',409);
         // Do not trust browser selection/status. Enforce today's saved attendance
         // inside the transaction before any employee shift or gun is created.
-        cod_require_present($db,$employeeId,$branch,cod_day());
+        cod_require_present($db,$employeeId,$branch,$date);
+
+        $dayCheck=$db->prepare("SELECT business_date FROM operational_days WHERE branch_id=? AND business_date=? AND status<>1 LIMIT 1 FOR UPDATE");
+        $dayCheck->execute([$branch,$date]);
+        if($dayCheck->fetchColumn())cod_fail("The selected business day is locked. Reopen it before assigning.",409);
         $shiftId=filter_var($data['shift_id']??null,FILTER_VALIDATE_INT);
         if(!$shiftId||!in_array($shiftId,array_column($snapshot['shifts'],'id'),true))cod_fail('Select a configured work shift.');
+        $shift=array_column($snapshot['shifts'],null,'id')[$shiftId];
+        // The selected Working Date and configured shift are authoritative.
+        // Manual historical time changes belong to the authorized correction workflow.
+        $start=duty_stamp($date,$shift['start_time']);
+        $defaultEnd=duty_period_default($date,$shift['start_time'],$shift['end_time']);
+        $end=duty_period_end($date,$start,substr($defaultEnd,0,10),substr($defaultEnd,11,8));
+        $lockDays=$db->prepare('SELECT business_date FROM operational_days WHERE branch_id=? AND business_date BETWEEN ? AND ? AND status<>1 LIMIT 1 FOR UPDATE');
+        $lockDays->execute([$branch,$date,substr($end,0,10)]);if($locked=$lockDays->fetchColumn())cod_fail('Business day '.$locked.' is locked. Reopen it before assigning.',409);
+        // Resolve existing duty before examining gun conflicts. Never reopen a completed duty here.
+        $employeeShiftId=cod_existing_duty($staff[$employeeId],$date,$shiftId,$start,$end);
         $rows=$data['guns']??null;if(!is_array($rows)||count($rows)<1||count($rows)>200)cod_fail('Select at least one gun.');
-        $selected=[];
+        $selected=[];$retained=[];$seen=[];
         foreach($rows as $item){if(!is_array($item))cod_fail('Invalid gun selection.');
             $id=decryptReference((string)($item['ref']??''),'fuel-gun');
-            if(!isset($availableGuns[$id])||isset($selected[$id]))cod_fail('A gun is invalid or duplicated.',409);
-            $gun=$availableGuns[$id];if($gun['active_assignment']!==null)cod_fail($gun['name'].' is already assigned to a cashier.',409);
+            if(!isset($availableGuns[$id])||isset($seen[$id]))cod_fail('A gun is invalid or duplicated in this request.',409);
+            $seen[$id]=true;$gun=$availableGuns[$id];
+            // An identical active assignment is an idempotent request, not another sale or duty.
+            $own=cod_existing_gun($gun,$employeeShiftId,$start,$end);
+            if($own!==null){$retained[]=$id;continue;}
             if(!$gun['tank_id'])cod_fail($gun['name'].' has no tank mapping. Configure Tank to Guns Mapping first.',409);
-            $reading=cod_reading($item['opening']??null);
-            if($gun['suggested_reading']!==null && (float)$reading+0.0001<(float)$gun['suggested_reading'])cod_fail($gun['name'].' opening reading is lower than its previous closing/baseline.',422);
+            if(!duty_day_rate($db,$branch,$gun['fuel_type_id'],$date))cod_fail('Fuel rate is not configured for '.$gun['fuel_name'].' on or before '.$date.'. Configure Fuel Rate before assigning '.$gun['name'].'.',409);
+            // Tank mapping is master configuration: use the current active mapping,
+            // irrespective of its creation date or the selected business date.
+            $map=$db->prepare('SELECT m.id,t.id AS valid_tank_id FROM fuel_gun_tank_mapping m JOIN fuel_guns g ON g.id=m.gun_id AND g.branch_id=? AND g.status=1 LEFT JOIN fuel_tanks t ON t.id=m.tank_id AND t.branch_id=g.branch_id AND t.fuel_type_id=g.fuel_type_id AND t.status=1 WHERE m.gun_id=? AND m.ended_at IS NULL');
+            $map->execute([$branch,$id]);$currentMaps=$map->fetchAll(PDO::FETCH_ASSOC);
+            if(count($currentMaps)!==1 || $currentMaps[0]['valid_tank_id']===null)cod_fail($gun['name'].' must have exactly one active tank mapping with matching fuel type in this branch. Configure Tank to Guns Mapping first.',409);
+            // Check the actual requested interval, not order of submission.
+            $previous=null;$next=null;
+            foreach($gun['history'] as $h){
+                if(duty_period_overlap($start,$end,$h['started_at'],$h['period_end']))cod_fail($gun['name'].' - '.$gun['fuel_name'].': requested '.$start.' to '.$end.' overlaps '.$h['cashier'].' (duty #'.$h['employee_shift_id'].', '.$h['started_at'].' to '.($h['period_end']??'unknown legacy closing').'). Correct the conflicting duty or actual times.',409);
+                if($h['period_end']!==null && $h['period_end']<=$start && ($previous===null||$h['period_end']>$previous['period_end']))$previous=$h;
+                if($h['started_at']>=$end && ($next===null||$h['started_at']<$next['started_at']))$next=$h;
+            }
+            $baseline=$previous['closing_meter_value']??$previous['opening_meter_value']??(($gun['initial_date']===null||$gun['initial_date']<=$date)?$gun['initial_reading']:null);
+            try{$reading=cod_reading($item['opening']??null);}catch(RuntimeException $e){cod_fail($gun['name'].': '.$e->getMessage(),422);}
+            if($baseline!==null && duty_meter_compare($reading,(string)$baseline)<0)cod_fail($gun['name'].' opening '.$reading.' is below previous meter '.$baseline.' at '.$start.'.',422);
+            if($previous && $previous['ended_at']===$start && $previous['closing_meter_value']!==null && duty_meter_compare($reading,(string)$previous['closing_meter_value'])!==0)cod_fail($gun['name'].': opening '.$reading.' must equal adjacent duty #'.$previous['employee_shift_id'].' closing '.$previous['closing_meter_value'].'.',409);
+            if($next && $next['opening_meter_value']!==null && duty_meter_compare($reading,(string)$next['opening_meter_value'])>0)cod_fail($gun['name'].': opening '.$reading.' exceeds next duty #'.$next['employee_shift_id'].' opening '.$next['opening_meter_value'].' ('.$next['started_at'].').',409);
             $selected[$id]=$reading;
         }
-        // Use the same database timestamp for price validation and assignment creation.
-        // The branch row is already locked, also serializing this with Fuel Rate updates.
-        $dutyStart=(string)$db->query('SELECT NOW()')->fetchColumn();
-        $price=$db->prepare('SELECT rate FROM fuel_prices
-          WHERE branch_id=? AND fuel_type_id=? AND effective_at<=?
-          ORDER BY effective_at DESC,id DESC LIMIT 1');
-        $checkedFuel=[];
-        foreach($selected as $id=>$reading){
-            $gun=$availableGuns[$id];$fuelId=(int)$gun['fuel_type_id'];
-            if(isset($checkedFuel[$fuelId]))continue;
-            $price->execute([$branch,$fuelId,$dutyStart]);$rate=$price->fetchColumn();
-            if($rate===false || !is_numeric($rate) || (float)$rate<=0){
-                cod_fail('Fuel rate is not configured for '.$gun['fuel_name'].' at the duty start time. Configure Fuel Rate before assigning '.$gun['name'].'.',409);
-            }
-            $checkedFuel[$fuelId]=true;
+        if($employeeShiftId!==null && $selected){
+          $s=$db->prepare('SELECT status FROM cashier_shift_closings WHERE shift_id=? FOR UPDATE');$s->execute([$employeeShiftId]);$closingStatus=$s->fetchColumn();
+          if($closingStatus!==false && (int)$closingStatus!==1)cod_fail('Duty #'.$employeeShiftId.' is finalized. Review Duty History before changing its guns.',409);
+          $s=$db->prepare('SELECT id FROM gun_assignments WHERE employee_shift_id=? AND (status<>1 OR ended_at IS NOT NULL) LIMIT 1 FOR UPDATE');$s->execute([$employeeShiftId]);
+          if($s->fetchColumn())cod_fail('Duty #'.$employeeShiftId.' has handed-over guns. Complete or correct the duty before adding more guns.',409);
         }
-        // An open shift may be extended only if it belongs to the same employee, shift and current day.
-        $check=$db->prepare('SELECT es.id,es.work_shift_id,od.business_date FROM employee_shifts es
-          JOIN operational_days od ON od.id=es.operational_day_id
-          WHERE es.employee_id=? AND es.ended_at IS NULL AND es.status=1 AND od.branch_id=? FOR UPDATE');
-        $check->execute([$employeeId,$branch]);$existing=$check->fetchAll(PDO::FETCH_ASSOC);
-        if(count($existing)>1)cod_fail('Multiple active shifts for cashier. Correct records before continuing.',409);
-        if($existing){$row=$existing[0];if($row['business_date']!==cod_day())cod_fail('This cashier has an older unclosed shift. Close it first.',409);
-          if((int)$row['work_shift_id']!==$shiftId)cod_fail('This cashier already has an active shift with a different shift type.',409);
-          $employeeShiftId=(int)$row['id'];
-        }else{
-          $s=$db->prepare('SELECT id,status FROM operational_days WHERE branch_id=? AND business_date=? LIMIT 1 FOR UPDATE');$s->execute([$branch,cod_day()]);$day=$s->fetch(PDO::FETCH_ASSOC);
+        if($employeeShiftId!==null && !$selected){
+          $db->commit();json_success('Duty #'.$employeeShiftId.' already exists. Existing guns retained.',['employee_shift_id'=>$employeeShiftId,'shift_ref'=>encryptReference('employee-shift',$employeeShiftId),'added_count'=>0,'retained_count'=>count($retained)]);
+        }
+        if($employeeShiftId===null){
+          $s=$db->prepare('SELECT id,status FROM operational_days WHERE branch_id=? AND business_date=? LIMIT 1 FOR UPDATE');$s->execute([$branch,$date]);$day=$s->fetch(PDO::FETCH_ASSOC);
           if($day && (int)$day['status']!==1)cod_fail('The business day is not open for new duty assignments.',409);
-          if(!$day){$s=$db->prepare('INSERT INTO operational_days(branch_id,business_date,status) VALUES(?,?,1)');$s->execute([$branch,cod_day()]);$dayId=(int)$db->lastInsertId();}
+          if(!$day){$s=$db->prepare('INSERT INTO operational_days(branch_id,business_date,status) VALUES(?,?,1)');$s->execute([$branch,$date]);$dayId=(int)$db->lastInsertId();}
           else $dayId=(int)$day['id'];
           $s=$db->prepare('INSERT INTO employee_shifts(operational_day_id,employee_id,work_shift_id,started_at,ended_at,status) VALUES(?,?,?,?,NULL,1)');
-          $s->execute([$dayId,$employeeId,$shiftId,$dutyStart]);$employeeShiftId=(int)$db->lastInsertId();
+          $s->execute([$dayId,$employeeId,$shiftId,$start]);$employeeShiftId=(int)$db->lastInsertId();
         }
         $insert=$db->prepare('INSERT INTO gun_assignments(employee_shift_id,gun_id,started_at,ended_at,status,opening_meter_value,closing_meter_value)
           VALUES(?,?,?,NULL,1,?,NULL)');
-        foreach($selected as $id=>$reading)$insert->execute([$employeeShiftId,$id,$dutyStart,$reading]);
+        foreach($selected as $id=>$reading)$insert->execute([$employeeShiftId,$id,$start,$reading]);
         cod_audit($access,$branch,$company,ACTION_ASSIGN,['operation'=>'give_duty','employee_id'=>$employeeId,'employee_shift_id'=>$employeeShiftId,
-          'gun_openings'=>$selected]);
-        $db->commit();json_success(count($selected).' gun(s) assigned to '.$staff[$employeeId]['name'].'.',['employee_shift_id'=>$employeeShiftId]);
+          'gun_openings'=>$selected,'retained_guns'=>$retained,'duty_date'=>$date,'actual_started_at'=>$start,'shift_end_at'=>$end,'entered_at'=>duty_now()]);
+        $db->commit();json_success(count($selected).' gun(s) assigned to '.$staff[$employeeId]['name'].' (Duty #'.$employeeShiftId.').',['employee_shift_id'=>$employeeShiftId,'shift_ref'=>encryptReference('employee-shift',$employeeShiftId),'added_count'=>count($selected),'retained_count'=>count($retained)]);
     }
     if($op==='close_duty') cod_fail('Open Cashier Shift Closing from the active cashier list to reconcile and End Duty.',409);
     if($op==='save_openings') {

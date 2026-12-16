@@ -688,7 +688,7 @@ $pageTitle='Tank Dip Status';
  }
 
  document.addEventListener('DOMContentLoaded',()=>{if(!App.requireAuth())return;
-   const d=new Date(),pad=n=>String(n).padStart(2,'0');E('dipDate').value=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+   const d=new Date(),pad=n=>String(n).padStart(2,'0');E('dipDate').value=AppRuntime.workingDate();
    E('dipDate').addEventListener('change',load);E('dipOpenDay').addEventListener('click',openDsrDay);E('dipOpenReadings').addEventListener('click',reading);
    E('dipOpenReturn').addEventListener('click',openReturnTesting);
    E('dipOpenReduce').addEventListener('click',()=>openAdjustment('reduce_stock'));

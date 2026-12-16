@@ -96,7 +96,7 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
 
 <div class="page-head">
   <div class="cl-header-grid">
-    <div class="cl-header-left"><a class="btn btn-success cl-illustrated-btn" href="credit-slips.php?view=create"><img src="<?= web_h(credit_ledger_ui_icon('slip')) ?>" alt="" aria-hidden="true"> Add Slips</a></div>
+    <div class="cl-header-left"><a class="btn btn-success cl-illustrated-btn" id="clAddSlips" href="credit-slips.php?view=create"><img src="<?= web_h(credit_ledger_ui_icon('slip')) ?>" alt="" aria-hidden="true"> Add Slips</a></div>
     <h1 class="cl-illustrated-title"><img src="<?= web_h(credit_ledger_ui_icon('ledger')) ?>" alt="" aria-hidden="true"><span>Credit Customer Ledger</span></h1>
     <div class="cl-header-right"><button type="button" id="clCollectPayment" class="btn btn-warning cl-illustrated-btn" disabled><img src="<?= web_h(credit_ledger_ui_icon('payment')) ?>" alt="" aria-hidden="true"> Collect Payment</button></div>
   </div>
@@ -184,6 +184,7 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
      (state.options.customers||[]).forEach(c=>setOption(s,c.id,c.name+(Number(c.status)?'':' (Inactive)')));}
    $('clCustomer').value=current;
  }
+ function syncAddLink(){const c=(state.options.customers||[]).find(x=>String(x.id)===$('clCustomer').value);$('clAddSlips').href='credit-slips.php?view=create'+(c?.ref?'&ref='+encodeURIComponent(c.ref):'');}
  function initTable(){const exportButtons=['copyHtml5','csvHtml5','excelHtml5','pdfHtml5','print'].map((extend,i)=>({extend,text:['Copy','CSV','Excel','PDF','Print'][i],title:'Credit Customer Ledger',exportOptions:{columns:':visible'}}));
    state.table=AppDataTable.init('#clLedgerTable',{serverSide:false,appSearch:false,searching:false,autoWidth:false,
      order:[],drawCallback:icons,pageLength:25,lengthMenu:[[10,25,50,100],[10,25,50,100]],buttons:exportButtons,
@@ -193,12 +194,12 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
        {data:'slip_no',render:(v,t,row)=>{
          if(t!=='display')return v;
          if(row.kind==='opening'&&canOpening())return esc(v)+' <button class="btn btn-sm btn-outline-primary p-1" type="button" data-open-balance="1" title="Update Opening Balance"><i data-lucide="pencil"></i></button>';
-         if(row.kind==='slip'&&Number(row.slip_id)>0&&(canSlip(3)||canSlip(4)))return esc(v)+' <button class="btn btn-sm btn-outline-primary p-1" type="button" data-slip-id="'+Number(row.slip_id)+'" title="Slip Actions"><i data-lucide="ellipsis-vertical"></i></button>';
+         
          return esc(v);
        }},
        {data:'driver_name',render:(v,t)=>t==='display'?esc(v||'—'):v},
        {data:'vehicle_no',render:(v,t)=>t==='display'?esc(v||'—'):v},
-       {data:'product',render:(v,t)=>t==='display'?esc(v||'—'):v},
+       {data:'product',render:(v,t,row)=>t==='display'?esc(v||'—')+(row.kind==='slip'&&Number(row.slip_id)>0?' <button class="btn btn-sm btn-outline-primary p-1" type="button" data-slip-id="'+Number(row.slip_id)+'" title="Action On Slip"><i data-lucide="ellipsis-vertical"></i></button>':''):v},
        {data:'quantity',className:'text-end',render:(v,t)=>t==='display'?esc(v||'—'):(Number(v)||0)},
        {data:'rate',className:'text-end',render:(v,t)=>t==='display'?esc(v||'—'):(Number(v)||0)},
        {data:'amount',className:'text-end',render:(v,t)=>t==='display'?(Number(v)?cash(v):'—'):(Number(v)||0)},
@@ -215,7 +216,7 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
      const value=key==='serial'?String(index+1):(key==='date'?day(row[key]):key==='amount'?cash(row[key]):String(row[key]??'—'));
      td.textContent=value;if(key==='amount'||key==='quantity')td.className='text-end';tr.append(td);});body.append(tr);});
  }
- function renderReport(r){state.report=r;$('clChooseCustomer').hidden=true;$('clReport').hidden=false;
+ function renderReport(r){state.report=r;syncAddLink();$('clChooseCustomer').hidden=true;$('clReport').hidden=false;
    $('clLedgerHeading').textContent=r.ledger_type==='billing'?'Billing Ledger':'Running Ledger';
    $('clLedgerName').textContent=r.customer.name+' · '+day(r.from)+' to '+day(r.to);
    $('clOpening').textContent=cash(r.opening);$('clDebit').textContent=cash(r.debit_total);
@@ -230,8 +231,8 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
    main.forEach((x,i)=>x.serial=i+1);
    state.table.clear().rows.add(main).draw();
    renderMiniTable('clProductRows',r.products||[],['serial','product','quantity','amount']);
-   renderMiniTable('clPaymentRows',r.payments||[],['serial','date','reference','payment_mode','amount']);
-   $('clProductTotal').textContent=cash(r.debit_total);$('clPaymentTotal').textContent=cash(r.received_total);
+   renderMiniTable('clPaymentRows',r.payments||[],['serial','date','reference','payment_mode','amount']);renderPaymentDenoms();
+   $('clProductTotal').textContent=cash((r.products||[]).reduce((sum,x)=>sum+Math.round(Number(x.amount)*100),0)/100);$('clPaymentTotal').textContent=cash(r.received_total);
    for(const [id,permission] of [['clExcel',7],['clPdf',8],['clPrint',9]])$(id).disabled=!allow(permission);
    if(state.table?._appControls){AppDataTable.applyExportPermissions(state.table,state.actions);state.table._appControls.exports.hidden=true;}
    icons();
@@ -244,9 +245,18 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
      renderReport(result.data||{});
    }catch(e){showError(e);}finally{setBusy(false);}
  }
+
+ const clDenomValues=[500,200,100,50,20,10,5,2,1];
+ function clDenomText(counts){return clDenomValues.filter(v=>Number(counts?.[v])>0).map(v=>'₹'+v+' × '+counts[v]).join(' · ');}
+ function clDenomFields(grid,counts,onChange){grid.replaceChildren();for(const value of clDenomValues){const label=document.createElement('label');label.className='small';label.textContent='₹'+value;const input=document.createElement('input');input.type='number';input.min='0';input.max='999999999';input.step='1';input.value=String(counts?.[value]||'');input.className='form-control form-control-sm';input.style.width='82px';input.dataset.value=value;input.addEventListener('input',onChange);label.append(input);grid.append(label);}}
+ function clReadCounts(grid){const counts={};let total=0;for(const input of grid.querySelectorAll('[data-value]')){const raw=input.value||'0';if(!/^(?:0|[1-9][0-9]{0,8})$/.test(raw))throw Error('Denomination counts must be whole nonnegative numbers.');const n=Number(raw);if(n){counts[input.dataset.value]=n;total+=Number(input.dataset.value)*n;}}return {counts,total};}
+ function clSyncDenom(reset=false){const grid=$('clDenomGrid'),wrap=$('clDenomWrap');const isCash=(state.options.payment_methods?.find(m=>String(m.id)===$('clPayMethod').value)?.method_code)==='CASH';wrap.hidden=!isCash;if(reset||!isCash||!grid.children.length){clDenomFields(grid,{},()=>{try{const d=clReadCounts(grid);$('clDenomTotal').textContent='Counted: ₹'+d.total.toFixed(2);if(d.total>0)$('clPayAmount').value=d.total.toFixed(2);}catch(e){$('clDenomTotal').textContent=e.message;}});$('clDenomTotal').textContent='Counted: ₹0.00';}}
+ function clPaymentCounts(){if($('clDenomWrap').hidden)return null;const d=clReadCounts($('clDenomGrid'));if(!d.total)return null;if(Number($('clPayAmount').value)!==d.total)throw Error('Denomination total must match payment amount.');return d.counts;}
+ function renderPaymentDenoms(){const rows=$('clPaymentRows').children;for(const [i,p] of (state.report.payments||[]).entries()){const cell=rows[i]?.lastElementChild;if(!cell||!p.cash_only)continue;const panel=document.createElement('div');panel.className='small text-muted text-start mt-1';panel.textContent=clDenomText(p.denominations)||'Denominations not recorded';cell.append(panel);if(!state.options.denomination_edit_enabled)continue;
+ const btn=document.createElement('button');btn.type='button';btn.className='btn btn-sm btn-outline-secondary mt-1';btn.textContent='Edit denominations';cell.append(btn);btn.addEventListener('click',()=>{btn.disabled=true;const grid=document.createElement('div');grid.className='d-flex flex-wrap gap-1';panel.replaceChildren(grid);clDenomFields(grid,p.denominations||{},()=>{});const save=document.createElement('button'),cancel=document.createElement('button');save.type=cancel.type='button';save.className='btn btn-sm btn-success mt-1';cancel.className='btn btn-sm btn-outline-secondary mt-1';save.textContent='Save counts';cancel.textContent='Cancel';panel.append(save,cancel);cancel.onclick=()=>renderReport(state.report);save.onclick=async()=>{save.disabled=true;try{const d=clReadCounts(grid);if(d.total&&d.total!==Number(p.amount))throw Error('Counts must equal the saved payment amount.');await App.api(PAY_API,{method:'POST',body:{operation:'correct_denominations',receipt_id:p.id,group_id:$('clCustomer').value,previous_amount:p.amount,previous_denominations:p.denominations??null,denominations:d.counts}});await report();}catch(e){showError(e);save.disabled=false;}};});}}
  function openPayment(){if(!state.options.payment_enabled)return;
-   $('clPaymentForm').reset();$('clPayCustomer').value=$('clCustomer').value||'';
-   const today=new Date();$('clPayDate').value=state.options.today||[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+   $('clPaymentForm').reset();clSyncDenom(true);$('clPayCustomer').value=$('clCustomer').value||'';
+   const today=new Date();$('clPayDate').value=AppRuntime.workingDate();$('clPayDate').max=AppRuntime.actualToday();
    $('clPayTime').value=[String(today.getHours()).padStart(2,'0'),String(today.getMinutes()).padStart(2,'0')].join(':');
    if(state.options.employees.length===1)$('clPayEmployee').value=String(state.options.employees[0].id);
    state.requestNo=null;modal().show();
@@ -262,8 +272,8 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
      const result=await App.api(PAY_API,{method:'POST',body:{operation:'collect',group_id:customer,
        date:$('clPayDate').value,time:$('clPayTime').value,method_id:$('clPayMethod').value,
        amount:$('clPayAmount').value,payment_reference:$('clPayReference').value,
-       employee_id:$('clPayEmployee').value,receipt_no:state.requestNo}});
-     state.requestNo=null;modal().hide();$('clCustomer').value=customer;
+       employee_id:$('clPayEmployee').value,receipt_no:state.requestNo,denominations:clPaymentCounts()}});
+     const paidDate=$('clPayDate').value;state.requestNo=null;modal().hide();$('clCustomer').value=customer;$('clCustomer')._globalSelect?.refresh();if(paidDate<$('clFrom').value)$('clFrom').value=paidDate;if(paidDate>$('clTo').value)$('clTo').value=paidDate;
      if(window.showToast)showToast(result.message||'Payment recorded.',{type:'success',duration:3});
      await report();
    }catch(err){showError(err);}finally{state.paying=false;$('clPaySave').disabled=false;}
@@ -291,13 +301,17 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
      if(window.showToast)showToast(r.message||'Opening balance saved.',{type:'success',duration:3});await report();
    }catch(err){showError(err);}finally{btn.disabled=false;}
  }
- async function slipActions(id){clearError();
+ async function slipActions(id,requested=''){clearError();
    try{const r=await App.api(API+'?'+new URLSearchParams({view:'slip',slip_id:id}));state.slip=r.data||{};
-     const v=state.slip;
+     const v=state.slip;if(String(v.group_id)!==$('clCustomer').value)throw Error('Selected slip does not belong to this customer.');
      $('clSlipSummary').textContent=v.customer_name+' • '+v.issue_no+' • '+cash(v.amount);
      $('clSlipEditBtn').disabled=!v.can_correct||!canSlip(3);
-     $('clSlipCancelBtn').disabled=!v.can_correct||!canSlip(4);
-     modalBy('clSlipActionsModal').show();
+     $('clSlipCancelBtn').disabled=!v.can_correct||!canSlip(4);$('clSlipRestriction').hidden=!!v.can_correct;
+     $('clAttachmentFile').value='';$('clAttachmentFile').disabled=!v.attachment_enabled||!canSlip(3)||Number(v.status)!==1;$('clAttachmentSave').disabled=$('clAttachmentFile').disabled;$('clAttachmentDownload').hidden=!v.attachment;
+     $('clAttachmentName').textContent=v.attachment?.file_name||(!v.attachment_enabled?'Import the optional attachment SQL migration to enable uploads.':'No attachment saved.');
+     if(requested==='edit'&&!$('clSlipEditBtn').disabled){fillEdit();modalBy('clSlipEditModal').show();}
+     else if(requested==='delete'&&!$('clSlipCancelBtn').disabled){$('clCancelReason').value='';modalBy('clSlipCancelModal').show();}
+     else modalBy('clSlipActionsModal').show();
    }catch(e){showError(e);}
  }
  function fillEdit(){const v=state.slip;if(!v)return;
@@ -305,10 +319,14 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
      clEditFuel:v.fuel_name,clEditQty:v.quantity,clEditRate:v.rate,clEditAmount:v.amount,
      clEditVehicle:v.vehicle_no,clEditDriver:v.driver_name,clEditTerminal:v.terminal_bill_no,clEditNotes:v.notes}))$(id).value=value||'';
  }
+ function editScaled(v,n,max){const m=String(v).trim().match(/^(\d+)(?:\.(\d+))?$/);if(!m||m[1].length>max||(m[2]||'').length>n)return null;return Number(m[1])*10**n+Number((m[2]||'').padEnd(n,'0'));}
+ function editCalc(source,normalize=false){const rate=editScaled($('clEditRate').value,3,4);if(!rate)return;const q=$('clEditQty'),a=$('clEditAmount');if(source==='amount'&&!normalize){const cents=editScaled(a.value,2,8);const mills=cents>0?Math.floor((cents*10000+Math.floor(rate/2))/rate):0;q.value=mills>0&&mills<=99999999?(mills/1000).toFixed(3):'';}else{const mills=editScaled(q.value,3,5);a.value=mills>0?(Math.floor((mills*rate+5000)/10000)/100).toFixed(2):'';}}
+ async function uploadAttachment(){const file=$('clAttachmentFile').files[0];if(!file||!state.slip){showError('Choose an attachment.');return;}if(file.size>2097152){showError('Attachment exceeds 2 MB.');return;}const btn=$('clAttachmentSave');btn.disabled=true;try{const body=new FormData();body.append('operation','upload_attachment');body.append('slip_id',state.slip.id);body.append('attachment',file);const res=await App.api(API,{method:'POST',body});state.slip.attachment=res.data;$('clAttachmentName').textContent=res.data.file_name;$('clAttachmentDownload').hidden=false;$('clAttachmentFile').value='';if(window.showToast)showToast('Attachment saved.',{type:'success'});}catch(e){showError(e);}finally{btn.disabled=false;}}
+ async function downloadAttachment(){if(!state.slip?.attachment)return;try{const blob=await App.api(API+'?'+new URLSearchParams({view:'attachment',slip_id:state.slip.id}),{responseType:'blob'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=state.slip.attachment.file_name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){showError(e);}}
  async function saveSlip(e){e.preventDefault();if(!state.slip)return;const btn=$('clSlipSave');btn.disabled=true;clearError();
    try{const body={operation:'update_slip',slip_id:state.slip.id,snapshot:state.slip.snapshot,
      issue_no:$('clEditSlipNo').value,vehicle_no:$('clEditVehicle').value,driver_name:$('clEditDriver').value,
-     terminal_bill_no:$('clEditTerminal').value,notes:$('clEditNotes').value};
+     terminal_bill_no:$('clEditTerminal').value,notes:$('clEditNotes').value,quantity:$('clEditQty').value,expected_amount:$('clEditAmount').value};
      const r=await App.api(API,{method:'POST',body});modalBy('clSlipEditModal').hide();state.slip=null;
      if(window.showToast)showToast(r.message||'Updated.',{type:'success',duration:3});await report();
    }catch(err){showError(err);}finally{btn.disabled=false;}
@@ -324,7 +342,7 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
  async function initialize(){if(!App.requireAuth())return;
    if(!window.AppDataTable?.ensureAvailable?.()){showError('Shared ERP AppDataTable library is unavailable.');return;}
    initTable();
-   const now=new Date();const today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+   const today=AppRuntime.workingDate();
    $('clFrom').value=today.slice(0,8)+'01';$('clTo').value=today;
    setBusy(true);
    try{const r=await App.api(API+'?view=options');state.options=r.data||{};state.actions=(state.options.allowed_actions||[]).map(Number);
@@ -332,11 +350,13 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
      for(const x of state.options.employees||[])setOption($('clPayEmployee'),x.id,x.name);
      for(const x of state.options.payment_methods||[])setOption($('clPayMethod'),x.id,x.method_name);
      const selected=<?= json_encode($selectedCreditGroup ? (string)$selectedCreditGroup : null) ?>;
-     if(selected && (state.options.customers||[]).some(c=>String(c.id)===selected)){$('clCustomer').value=selected;await report();}
+     if(selected && (state.options.customers||[]).some(c=>String(c.id)===selected)){$('clCustomer').value=selected;$('clCustomer')._globalSelect?.refresh();const params=new URLSearchParams(location.search),clicked=params.get('date')||'';if(/^\d{4}-\d{2}-\d{2}$/.test(clicked)&&clicked<=AppRuntime.actualToday()&&!isNaN(Date.parse(clicked))){$('clFrom').value=clicked.slice(0,8)+'01';$('clTo').value=clicked.slice(0,7)===today.slice(0,7)&&today>=clicked?today:clicked;}const rangeFrom=params.get('from'),rangeTo=params.get('to');const validRangeDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'')&&v>='2000-01-01'&&v<=AppRuntime.actualToday()&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;const exactRange=validRangeDate(rangeFrom)&&validRangeDate(rangeTo)&&rangeFrom<=rangeTo;if(exactRange){$('clFrom').value=rangeFrom;$('clTo').value=rangeTo;}const account=(state.options.customers||[]).find(c=>String(c.id)===selected);if(!exactRange&&account?.opening_date&&$('clFrom').value<=account.opening_date&&account.opening_date<$('clTo').value){const d=new Date(account.opening_date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1);$('clFrom').value=d.toISOString().slice(0,10);}await report();const slip=params.get('slip'),action=params.get('action');if(/^\d+$/.test(slip||'')&&['edit','delete'].includes(action))await slipActions(Number(slip),action);}
+     syncAddLink();
    }catch(e){showError(e);}finally{setBusy(false);icons();}
  }
  document.addEventListener('DOMContentLoaded',()=>{
-   $('clFilterForm').addEventListener('submit',e=>{e.preventDefault();report();});
+   $('clFilterForm').addEventListener('submit',e=>{e.preventDefault();report();});$('clCustomer').addEventListener('change',syncAddLink);
+   $('clEditQty').addEventListener('input',()=>editCalc('qty'));$('clEditAmount').addEventListener('input',()=>editCalc('amount'));$('clEditAmount').addEventListener('blur',()=>editCalc('qty',true));$('clAttachmentSave').addEventListener('click',uploadAttachment);$('clAttachmentDownload').addEventListener('click',downloadAttachment);
    $('clLedgerTable').addEventListener('click',e=>{
       const opening=e.target.closest('[data-open-balance]');if(opening){openingInfo();return;}
       const slip=e.target.closest('[data-slip-id]');if(slip)slipActions(Number(slip.dataset.slipId));
@@ -349,11 +369,11 @@ $invoicePage=is_file(__DIR__.'/credit-invoices.php');
    $('clSlipEditBtn').addEventListener('click',()=>{fillEdit();$('clSlipEditModal').dataset.pending='1';modalBy('clSlipActionsModal').hide();});
    $('clSlipActionsModal').addEventListener('hidden.bs.modal',()=>{if($('clSlipEditModal').dataset.pending==='1'){$('clSlipEditModal').dataset.pending='';modalBy('clSlipEditModal').show();}
      if($('clSlipCancelModal').dataset.pending==='1'){$('clSlipCancelModal').dataset.pending='';modalBy('clSlipCancelModal').show();}});
-   $('clSlipCancelBtn').addEventListener('click',()=>{$('clSlipCancelModal').dataset.pending='1';modalBy('clSlipActionsModal').hide();});
+   $('clSlipCancelBtn').addEventListener('click',()=>{$('clCancelReason').value='';$('clSlipCancelModal').dataset.pending='1';modalBy('clSlipActionsModal').hide();});
    $('clSlipEditForm').addEventListener('submit',saveSlip);
    $('clSlipCancelForm').addEventListener('submit',cancelSlip);
    $('clCollectPayment').addEventListener('click',openPayment);
-   $('clPaymentForm').addEventListener('submit',collect);
+   $('clPaymentForm').addEventListener('submit',collect);$('clPayMethod').addEventListener('change',()=>clSyncDenom(true));
    $('clExcel').addEventListener('click',()=>exportAs(2));$('clPrint').addEventListener('click',()=>exportAs(4));$('clPdf').addEventListener('click',()=>exportAs(3));
    initialize();
  });

@@ -3,10 +3,9 @@
 declare(strict_types=1);
 ?>
 <div class="modal fade" id="csCustomerModal" tabindex="-1" aria-hidden="true">
- <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+ <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg"><div class="modal-content">
  <div class="modal-header"><h5 class="modal-title">Add Credit Customer</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
- <form id="csNewCustomerForm"><div class="modal-body"><label for="csCustomerName" class="form-label">Customer Name *</label>
- <input id="csCustomerName" class="form-control" maxlength="150" required autofocus autocomplete="off"></div>
+ <form id="csNewCustomerForm"><div class="modal-body"><table class="table app-table align-middle"><thead><tr><th>SL No</th><th>Customer Name</th></tr></thead><tbody><?php for($i=1;$i<=5;$i++): ?><tr><td><?= $i ?></td><td><input class="form-control cs-new-name" maxlength="150" placeholder="Customer Name" aria-label="Customer name <?= $i ?>" autocomplete="off"></td></tr><?php endfor; ?></tbody></table></div>
  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
  <button type="submit" id="csCustomerSave" class="btn btn-primary"><i data-lucide="save"></i> Save</button></div></form>
  </div></div>

@@ -219,7 +219,7 @@ try{
             $q->execute([$company,$branch,$branch,$date,$slip,$branch]);$issue=$q->fetch(PDO::FETCH_ASSOC);
             if(!$issue)lc_fail('No posted credit slip matched this date and number.',404);
             if((string)($issue['linked_mobile']??'')!==$c['mobile'])lc_fail('Credit slip mobile number does not match the loyalty customer. Link the verified number before awarding points.',409);
-            $amount=round((float)$issue['quantity']*(float)$issue['rate'],2);
+            $amount=erp_calc_line_amount((float)$issue['quantity'],(float)$issue['rate']);
             // Use the actual gun's fuel type; never award Petrol points on a Diesel slip.
             $fuelName=mb_strtoupper(trim((string)$issue['fuel_type_name']),'UTF-8');
             if (preg_match('/\b(HSD|DIESEL)\b/u',$fuelName)) $rateField='diesel_points_per_litre';
@@ -228,7 +228,7 @@ try{
             $pointsRate=(float)($settings[$rateField]??0);
             if($pointsRate<=0)lc_fail('Configure the '.$issue['fuel_type_name'].' reward value in Update Reward Value.',409);
             // Existing points_delta is an integer. Award whole points only; never change old entries.
-            $points=(int)floor(((float)$issue['quantity']*$pointsRate)+1e-9);
+            $points=erp_calc_loyalty_points((float)$issue['quantity'],$pointsRate);
             if($points<1)lc_fail('This fuel quantity earns no full points at the configured points-per-litre value.',409);
             if($points>100000000)lc_fail('Calculated reward points exceed the supported limit.',422);
             $q=$db->prepare('INSERT INTO loyalty_point_entries(branch_id,loyalty_customer_id,entry_type,points_delta,entry_date,source_type,source_id,fuel_type_id,litres,rate,amount,vehicle_no,notes,created_by)
@@ -250,7 +250,7 @@ try{
             if($existing){$db->commit();json_success('Redemption was already saved.',['amount'=>$existing['amount']]);}
             $balance=lc_points($db,$branch,(int)$c['id']);if($points>$balance)lc_fail('Insufficient reward points.',409);
             $settings=lc_rules($db,$branch);$value=(float)$settings['rupees_per_point'];if($value<=0)lc_fail('Configure the reward redemption value first.',409);
-            $amount=round($points*$value,2);
+            $amount=erp_calc_line_amount($points,$value);
             $q=$db->prepare('INSERT INTO loyalty_point_entries(branch_id,loyalty_customer_id,entry_type,points_delta,entry_date,amount,redeem_as,notes,request_token,created_by) VALUES(?,?,\'REDEEM\',?,?,?,?,?,?,?)');
             $q->execute([$branch,$c['id'],-$points,$date,$amount,$product,$notes?:null,$token,$actor]);
             $db->commit();json_success('Reward claim recorded. Dispensing and stock changes must use the normal sales workflow.',['points'=>$points,'amount'=>$amount]);

@@ -121,49 +121,73 @@ try {
         $query->execute([$branchId, $shiftId]);
         $snapshot = json_decode((string)($row['closing_json'] ?? ''), true);
         if (!is_array($snapshot)) $snapshot = [];
+        $gunRows = $query->fetchAll(PDO::FETCH_ASSOC);
+        $final = (int)$row['status'] === 2 && (int)($row['closing_status'] ?? 0) === 2;
+        $fuel = $final && is_array($snapshot['summary']['fuel'] ?? null) ? $snapshot['summary']['fuel'] : [];
+        $money = $final && is_array($snapshot['summary']['financial'] ?? null) ? $snapshot['summary']['financial'] : [];
+        // Use the finalized calculation snapshot, not current fuel rates or a fresh calculation.
+        $savedFuel = [];
+        foreach (($fuel['rows'] ?? []) as $line) {
+            if (is_array($line) && (int)($line['assignment_id'] ?? 0) > 0) {
+                $savedFuel[(int)$line['assignment_id']] = $line;
+            }
+        }
+        $number = static fn($value): ?float => is_numeric($value) && is_finite((float)$value) ? (float)$value : null;
         $guns = [];
-        foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $g) {
-            $draftReading = $snapshot['readings'][(string)$g['assignment_id']] ?? null;
+        foreach ($gunRows as $g) {
+            $assignmentId = (int)$g['assignment_id'];
+            $reading = $snapshot['readings'][(string)$assignmentId] ?? [];
+            $line = $savedFuel[$assignmentId] ?? [];
+            $verified = $final && $line && empty($line['warning']) && $number($line['litres'] ?? null) !== null && $number($line['amount'] ?? null) !== null;
             $guns[] = [
                 'name' => (string)$g['gun_code'], 'fuel' => (string)$g['fuel'],
-                'opening' => $g['opening'] === null ? null : (float)$g['opening'],
-                'closing' => $g['closing'] === null ? null : (float)$g['closing'],
-                'testing' => is_array($draftReading) ? (float)($draftReading['testing'] ?? 0) : null,
+                'opening' => $number($line['opening'] ?? $g['opening']),
+                'closing' => $number($line['closing'] ?? $g['closing']),
+                'testing' => $number($line['testing'] ?? $reading['testing'] ?? null),
+                'sales_qty' => $verified ? $number($line['litres']) : null,
+                'sales_amount' => $verified ? $number($line['amount']) : null,
             ];
         }
-        $final = (int)$row['status'] === 2 && (int)($row['closing_status'] ?? 0) === 2;
-        foreach (($money['credit_issues'] ?? []) as $entry) {
-                if (!is_array($entry)) continue;
-                $creditLines[] = ['ref'=>(string)($entry['issue_no'] ?? ''), 'qty'=>(float)($entry['quantity'] ?? 0), 'rate'=>(float)($entry['rate'] ?? 0), 'amount'=>(float)($entry['amount'] ?? 0)];
-            }
-            foreach (($money['lube_lines'] ?? []) as $entry) {
-                if (!is_array($entry)) continue;
-                $lubeLines[] = ['name'=>(string)($entry['product_name'] ?? ''), 'qty'=>(float)($entry['sold_qty'] ?? 0), 'rate'=>(float)($entry['selling_rate'] ?? 0), 'amount'=>(float)($entry['line_total'] ?? 0)];
-            }
-            $breakdown = [];
-        $creditLines = [];
-        $lubeLines = [];
+        // Older snapshots may lack a customer name. Resolve only slips belonging to this duty and branch.
+        $creditQ = $db->prepare('SELECT ii.id,ii.issue_no,ig.name AS customer_name,ic.name AS beneficiary_name
+            FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id
+            JOIN operational_days od ON od.id=ii.operational_day_id AND od.branch_id=?
+            JOIN indent_customers ic ON ic.id=ii.indent_customer_id
+            JOIN indent_groups ig ON ig.id=ic.indent_group_id AND ig.branch_id=?
+            WHERE ga.employee_shift_id=?');
+        $creditQ->execute([$branchId, $branchId, $shiftId]);
+        $creditById = []; $creditByRef = [];
+        foreach ($creditQ->fetchAll(PDO::FETCH_ASSOC) as $credit) {
+            $creditById[(int)$credit['id']] = $credit;
+            $creditByRef[(string)$credit['issue_no']][] = $credit;
+        }
+        $breakdown = []; $creditLines = []; $lubeLines = [];
         if ($final && is_array($snapshot['summary'] ?? null)) {
-            $money = is_array($snapshot['summary']['financial'] ?? null) ? $snapshot['summary']['financial'] : [];
-            $fuel = is_array($snapshot['summary']['fuel'] ?? null) ? $snapshot['summary']['fuel'] : [];
             $adjust = is_array($money['adjustment_sums'] ?? null) ? $money['adjustment_sums'] : [];
             foreach (($money['credit_issues'] ?? []) as $entry) {
                 if (!is_array($entry)) continue;
-                $creditLines[] = ['ref'=>(string)($entry['issue_no'] ?? ''), 'qty'=>(float)($entry['quantity'] ?? 0), 'rate'=>(float)($entry['rate'] ?? 0), 'amount'=>(float)($entry['amount'] ?? 0)];
+                $slip = (string)($entry['issue_no'] ?? '');
+                $matches = $creditByRef[$slip] ?? [];
+                $linked = $creditById[(int)($entry['id'] ?? 0)] ?? (count($matches) === 1 ? $matches[0] : []);
+                $name = trim((string)($entry['customer_name'] ?? ''));
+                if ($name === '') $name = trim((string)($linked['customer_name'] ?? ''));
+                if ($name === '') $name = trim((string)($entry['beneficiary_name'] ?? $linked['beneficiary_name'] ?? ''));
+                $creditLines[] = ['ref'=>$slip, 'customer_name'=>$name !== '' ? $name : null,
+                    'qty'=>$number($entry['quantity'] ?? null), 'rate'=>$number($entry['rate'] ?? null), 'amount'=>$number($entry['amount'] ?? null)];
             }
             foreach (($money['lube_lines'] ?? []) as $entry) {
                 if (!is_array($entry)) continue;
                 $lubeLines[] = ['name'=>(string)($entry['product_name'] ?? ''), 'qty'=>(float)($entry['sold_qty'] ?? 0), 'rate'=>(float)($entry['selling_rate'] ?? 0), 'amount'=>(float)($entry['line_total'] ?? 0)];
             }
             $breakdown = [
-                ['name'=>'Fuel Sales', 'amount'=>(float)($fuel['total'] ?? 0)],
-                ['name'=>'Lube Sales', 'amount'=>(float)($money['lube_sales'] ?? 0)],
-                ['name'=>'Credit Sales (excluded from cash)', 'amount'=>(float)($money['credit_issued'] ?? 0)],
-                ['name'=>'Credit Collections', 'amount'=>(float)($money['credit_collections'] ?? 0)],
-                ['name'=>'Office Amount Given', 'amount'=>(float)($adjust['office_given'] ?? 0)],
-                ['name'=>'Cashier Expenses', 'amount'=>(float)($adjust['cashier_expense'] ?? 0)],
-                ['name'=>'Advance Returned', 'amount'=>(float)($adjust['advance_returned'] ?? 0)],
-                ['name'=>'Cash Handovers', 'amount'=>(float)($money['cash_handovers'] ?? 0)],
+                ['name'=>'Fuel Sales', 'amount'=>(float)($fuel['total'] ?? 0), 'effect'=>1],
+                ['name'=>'Lube Sales', 'amount'=>(float)($money['lube_sales'] ?? 0), 'effect'=>1],
+                ['name'=>'Credit Sales (excluded from cash)', 'amount'=>-(float)($money['credit_issued'] ?? 0), 'effect'=>-1],
+                ['name'=>'Credit Collections', 'amount'=>(float)($money['credit_collections'] ?? 0), 'effect'=>1],
+                ['name'=>'Office Amount Given', 'amount'=>(float)($adjust['office_given'] ?? 0), 'effect'=>1],
+                ['name'=>'Cashier Expenses', 'amount'=>-(float)($adjust['cashier_expense'] ?? 0), 'effect'=>-1],
+                ['name'=>'Advance Returned', 'amount'=>-(float)($adjust['advance_returned'] ?? 0), 'effect'=>-1],
+                ['name'=>'Net Collection Due (saved)', 'amount'=>$number($row['expected_amount']), 'effect'=>0],
             ];
         }
         // Saved tender details are declarations, not proof of bank/cheque settlement.
@@ -186,11 +210,14 @@ try {
             'ended_at' => $row['ended_at'] === null ? null : (string)$row['ended_at'],
             'status' => (int)$row['status'] === 3 ? 'Cancelled' : ((int)$row['status'] === 2 ? 'Completed' : 'On Duty'),
             'finalized' => $final,
+            'reopen_revision' => $final ? hash('sha256',(string)$row['closing_json'].'|'.$row['closed_at']) : null,
             'expected' => $final ? (float)$row['expected_amount'] : null,
             'declared' => $final ? (float)$row['declared_amount'] : null,
             'difference' => $final ? (float)$row['difference_amount'] : null,
             'notes' => $final ? (string)($row['notes'] ?? '') : '',
-            'guns' => $guns, 'tenders' => $tenders, 'breakdown'=>$breakdown, 'credit_lines'=>$creditLines, 'lube_lines'=>$lubeLines,
+            'fuel_sales_qty' => $number($fuel['litres'] ?? null),
+            'fuel_sales_amount' => $number($fuel['total'] ?? null),
+            'guns' => $guns, 'tenders' => $tenders, 'breakdown'=>$breakdown, 'cash_handovers'=>$final ? $number($money['cash_handovers'] ?? null) : null, 'credit_lines'=>$creditLines, 'lube_lines'=>$lubeLines,
         ]);
     }
     json_error('Unsupported history operation.', 422);
@@ -198,6 +225,6 @@ try {
     if ($error instanceof RuntimeException && (int)$error->getCode() >= 400 && (int)$error->getCode() < 600) {
         json_error($error->getMessage(), (int)$error->getCode());
     }
-    error_log('Duty history: ' . $error->getMessage());
-    json_error('Unable to load cashier duty history.', 500);
+    $ticket=bin2hex(random_bytes(6));error_log('[Duty history '.$ticket.'] '.$error->getMessage().' in '.$error->getFile().':'.$error->getLine());
+    json_error('Duty history server error (api/cashier-duty-history.php). Reference: '.$ticket.'. Contact support with this reference.',500);
 }

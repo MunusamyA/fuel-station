@@ -36,7 +36,7 @@ function el_report(array $machine,array $history,string $pf,string $pt,string $r
  foreach($history['issues'] as $i)if($i['date']<=$to&&(!$base||$i['date']>$base))$issues[$i['message']]=true;
  foreach(array_intersect_key($automatic,$manual) as $k=>$v)if(!$base||substr($k,0,10)>$base)$issues['Manual settlement overlaps a finalized duty on the same machine, date and shift. Review before relying on balances.']=true;
  foreach($history['rows'] as $m){if($m['machine_id']!==$machine['id']||$m['date']>$to)continue;$pc=$m['pending']===null?0:bl_cents((string)$m['pending']);$rc=$m['received']===null?0:bl_cents((string)$m['received']);$after=$baseKnown&&$m['date']>$base;
-  if($after)$running=bl_add($running,$pc-$rc);if($m['date']<$from){if($after&&$base<=$from)$opening=$running;continue;}
+  if($after)$running=erp_calc_checked_balance_cents($running,$pc,$rc);if($m['date']<$from){if($after&&$base<=$from)$opening=$running;continue;}
   $show=$m['pending']!==null?($m['date']>=$pf&&$m['date']<=$pt):($m['date']>=$rf&&$m['date']<=$rt);
   if(!$show)continue;$p=bl_add($p,$pc);$r=bl_add($r,$rc);$m['balance']=$after?bl_decimal($running):null;$m['included_in_baseline']=$base&&$m['date']<=$base;$rows[]=$m;
  }

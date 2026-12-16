@@ -44,8 +44,8 @@ $headScripts=[
 
 </div>
 <div class="card mb-3"><div class="card-body"><form id="reportFilters"><div class="row row-cols-1 row-cols-md-2 row-cols-xl-4 g-3 align-items-end">
- <div class="col"><label class="form-label" for="fromDate">Start Date</label><input id="fromDate" type="date" class="form-control" required value="<?php echo web_h(date('Y-m-01')); ?>"></div>
- <div class="col"><label class="form-label" for="toDate">End Date</label><input id="toDate" type="date" class="form-control" required value="<?php echo web_h(date('Y-m-d')); ?>"></div>
+ <div class="col"><label class="form-label" for="fromDate">Start Date</label><input id="fromDate" type="date" class="form-control" required data-working-date-default="month" value="<?php echo web_h(date('Y-m-01')); ?>"></div>
+ <div class="col"><label class="form-label" for="toDate">End Date</label><input id="toDate" type="date" class="form-control" required data-working-date-default="day" value="<?php echo web_h(date('Y-m-d')); ?>"></div>
  <div class="col"><label class="form-label" for="stockLocation">Stock Location</label><select id="stockLocation" class="form-select"><option value="2">Bunk / Table</option><option value="1">Godown</option><option value="0">All Locations</option></select></div>
  <div class="col"><label class="form-label" for="searchLubes">Search Lubes</label><input id="searchLubes" type="search" class="form-control" placeholder="Product name / SKU"></div>
  <div class="col"><button type="submit" class="btn btn-primary"><i data-lucide="search"></i> Show Report</button></div>

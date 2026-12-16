@@ -267,7 +267,7 @@ $raw=$method==='POST'?request_data():[];
 $operation=(string)($raw['operation']??'');
 $action=$method==='GET'?ACTION_VIEW:match($operation) {
     'bulk_add','import_preview'=>ACTION_CREATE,
-    'update'=>ACTION_UPDATE,
+    'update','correct_denominations'=>ACTION_UPDATE,
     'collect'=>ACTION_RECEIVE_PAYMENT,
     default=>0,
 };
@@ -345,6 +345,23 @@ try {
            'new_data'=>['name'=>$name,'status'=>$status,'credit_limit'=>$limit]]);
         $db->commit();json_success('Credit customer updated.',['id'=>$id]);
     }
+    if ($operation==='correct_denominations') {
+        require_permission('credit-customers.php',ACTION_RECEIVE_PAYMENT);
+        $id=cc_id($raw['receipt_id']??null,'receipt');$group=cc_id($raw['group_id']??null,'credit customer');
+        $q=$db->prepare('SELECT c.*,od.status AS day_status FROM collections c JOIN operational_days od ON od.id=c.operational_day_id AND od.branch_id=c.branch_id WHERE c.id=? AND c.branch_id=? AND c.indent_group_id=? AND c.status=1 FOR UPDATE');$q->execute([$id,$branch,$group]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$row||(int)$row['day_status']!==1)cc_error('Receipt is unavailable or its business day is locked.',409);
+        $q=$db->prepare('SELECT id FROM day_closings WHERE operational_day_id=? AND status=1 FOR UPDATE');$q->execute([$row['operational_day_id']]);if($q->fetchColumn())cc_error('Reopen the locked business day before correction.',409);
+        if($row['employee_shift_id']!==null){$q=$db->prepare('SELECT status FROM employee_shifts WHERE id=? FOR UPDATE');$q->execute([$row['employee_shift_id']]);if((int)$q->fetchColumn()!==1)cc_error('A finalized duty cannot be corrected here.',409);}
+        $q=$db->prepare('SELECT pm.method_code,pa.amount,pa.clearing_status FROM payment_allocations pa JOIN payment_methods pm ON pm.id=pa.payment_method_id WHERE pa.collection_id=? FOR UPDATE');$q->execute([$id]);$alloc=$q->fetchAll(PDO::FETCH_ASSOC);
+        $amount=cc_decimal($row['amount'],'saved amount');
+        if(count($alloc)!==1||$alloc[0]['method_code']!=='CASH'||!in_array((int)$alloc[0]['clearing_status'],[1,2],true)||cc_decimal($alloc[0]['amount'],'payment amount')!==$amount)cc_error('Only a single cash payment can have denominations.',409);
+        $old=json_decode((string)$row['denominations_json'],true);
+        if($old!=($raw['previous_denominations']??null)||$amount!==cc_decimal($raw['previous_amount']??null,'previous amount'))cc_error('Receipt changed. Reload the report.',409);
+        $counts=erp_calc_cash_denominations($raw['denominations']??null,$amount);
+        $db->prepare('UPDATE collections SET denominations_json=? WHERE id=? AND branch_id=?')->execute([$counts===null?null:json_encode($counts,JSON_THROW_ON_ERROR),$id,$branch]);
+        audit_log($actor,ACTION_UPDATE,['company_id'=>$company,'branch_id'=>$branch,'menu_id'=>$access['menu']['id'],'record_id'=>$id,'old_data'=>['denominations'=>$old],'new_data'=>['operation'=>'correct_denominations','denominations'=>$counts]]);
+        $db->commit();json_success('Denominations updated. Payment amount unchanged.');
+    }
     if ($operation==='collect') {
         $group=cc_id($raw['group_id']??null,'credit customer');$account=cc_account($db,$branch,$group,true);
         if ((int)$account['status']!==1)cc_error('Activate this credit customer before collecting payment.',409);
@@ -360,6 +377,7 @@ try {
         $methodQ=$db->prepare("SELECT method_code,requires_reference FROM payment_methods WHERE id=? AND status=1 AND (company_id=? OR company_id IS NULL) AND method_code IN ('CASH','UPI','BANK','CARD','NEFT','RTGS','IMPS')");$methodQ->execute([$methodId,$company]);
         $mode=$methodQ->fetch(PDO::FETCH_ASSOC);if(!$mode)cc_error('Select an available cleared payment mode.',409);
         $amount=cc_decimal($raw['amount']??null,'Payment amount');
+        $counts=erp_calc_cash_denominations($raw['denominations']??null,$amount);if($counts!==null&&$mode['method_code']!=='CASH')cc_error('Denominations apply to cash payments only.');
         $paymentReference=trim((string)($raw['payment_reference']??''));
         if (strlen($paymentReference)>100 || preg_match('/[\x00-\x1f\x7f]/',$paymentReference))cc_error('Invalid payment reference.');
         if ((int)$mode['requires_reference']===1 && $paymentReference==='')cc_error('This payment mode requires a reference number.');
@@ -371,12 +389,12 @@ try {
         if (!preg_match('/^([01][0-9]|2[0-3]):[0-5][0-9]$/D',$time))cc_error('Select the actual payment time.');
         $receivedAt=$date.' '.$time.':00';
         if($receivedAt>date('Y-m-d H:i:s'))cc_error('Payment time cannot be in the future.');
-        $q=$db->prepare('INSERT INTO collections (branch_id,operational_day_id,indent_group_id,received_by,receipt_no,amount,received_at,status) VALUES (?,?,?,?,?,?,?,1)');
-        $q->execute([$branch,$day,$group,$employee,$reference,$amount,$receivedAt]);$id=(int)$db->lastInsertId();
+        $q=$db->prepare('INSERT INTO collections (branch_id,operational_day_id,indent_group_id,received_by,receipt_no,amount,received_at,status,denominations_json) VALUES (?,?,?,?,?,?,?,1,?)');
+        $q->execute([$branch,$day,$group,$employee,$reference,$amount,$receivedAt,$counts===null?null:json_encode($counts,JSON_THROW_ON_ERROR)]);$id=(int)$db->lastInsertId();
         $q=$db->prepare('INSERT INTO payment_allocations (collection_id,payment_method_id,amount,reference_no,reference_date,clearing_status) VALUES (?,?,?,?,?,2)');
         $q->execute([$id,$methodId,$amount,$paymentReference?:null,$date]);
         audit_log($actor,ACTION_RECEIVE_PAYMENT,['company_id'=>$company,'branch_id'=>$branch,'menu_id'=>$access['menu']['id'],'record_id'=>$id,
-             'new_data'=>['operation'=>'collect','account_id'=>$group,'amount'=>$amount,'receipt_no'=>$reference,'mode'=>$mode['method_code']]]);
+             'new_data'=>['operation'=>'collect','account_id'=>$group,'amount'=>$amount,'receipt_no'=>$reference,'mode'=>$mode['method_code'],'denominations'=>$counts]]);
         $db->commit();json_success('Payment collected successfully.',['receipt_no'=>$reference,'id'=>$id]);
     }
     cc_error('Unsupported operation.');

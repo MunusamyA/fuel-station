@@ -235,7 +235,7 @@ try {
             $remaining=$group['amount'];$n=count($flat);
             foreach($flat as $i=>&$tr){
                 // Last allocation takes the cent remainder: sum(line_amount) EXACTLY equals invoice fuel total.
-                $cent=$i===$n-1?$remaining:(int)floor($group['amount']*($tr['qty']/$group['qty']));
+                $cent=erp_calc_purchase_allocated_cents($group['amount'],$tr['qty'],$group['qty'],$remaining,$i===$n-1);
                 $tr['cents']=$cent;$remaining-=$cent;
             }unset($tr);
             $byComp=[];foreach($flat as $a)$byComp[$a['ci']][]=$a;
@@ -245,7 +245,7 @@ try {
                 $compId=(int)$db->lastInsertId();
                 foreach($byComp[$ci]??[] as $a){
                     $q=fp_decimal($a['qty'],3);$amt=fp_decimal($a['cents'],2);
-                    $rate=number_format(($a['cents']/100)/($a['qty']/1000),3,'.','');
+                    $rate=erp_calc_purchase_unit_rate($a['cents'],$a['qty']);
                     $itemStmt->execute([$purchaseId,$a['tank_id'],$q,$rate,$received,$compId,$amt]);
                 }
             }

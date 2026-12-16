@@ -5,7 +5,7 @@
     <div class="modal-body text-center">
       <p class="fs-5">Set Opening Balance One Day Before.</p>
       <p class="fs-5">Example: If you want an opening quantity for <strong>January 1st</strong>, choose <strong>December 31st</strong>.</p>
-      <p class="small muted mb-0">This records a dated Bunk/Table report baseline. It does not post a purchase or change current physical inventory.</p>
+      <p class="small muted mb-0">This saves the Bunk/Table end-of-day balance and synchronizes live stock, including later stock movements. No purchase or supplier bill is created.</p>
     </div>
     <div class="modal-footer justify-content-center"><button type="button" class="btn btn-primary" id="olubeWarningOk">OK, I Understood</button></div>
   </div></div>
@@ -16,8 +16,8 @@
     <div class="modal-header"><h5 class="modal-title" id="olubeEditTitle"><i data-lucide="package"></i> Update Lubes Opening Quantity</h5>
       <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
     </div>
-    <form id="olubeForm">
-      <div class="modal-body">
+    <form id="olubeForm" class="d-flex flex-column" style="min-height:0;overflow:hidden;flex:1 1 auto">
+      <div class="modal-body" style="min-height:0;overflow-y:auto">
         <div class="mb-3">
           <label class="form-label fw-semibold" for="olubeDate">Select Date <span class="text-danger">*</span></label>
           <input class="form-control" type="date" id="olubeDate" required>
@@ -27,11 +27,11 @@
           <thead class="table-light"><tr><th>SL No</th><th>Select Lube</th><th>Opening Stock</th></tr></thead>
           <tbody id="olubeEditRows"></tbody>
         </table></div>
-        <p class="small muted mt-3 mb-0">Blank = leave unchanged. Enter 0 to save zero. Quantity is measured in the product's inventory units (up to 3 decimals). Location: Bunk / Table.</p>
+        <p class="small muted mt-3 mb-0">Blank = leave unchanged. Enter 0 to save zero. Quantity is measured in the product's inventory units (up to 3 decimals). Location: Bunk / Table. Saving also applies unchanged saved openings that were not previously synchronized. Enter the verified physical balance at the end of the selected date.</p>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-        <button type="submit" class="btn btn-success" id="olubeSave"><i data-lucide="check"></i> Update</button>
+        <button type="submit" class="btn btn-success" id="olubeSave"><i data-lucide="check"></i> Save &amp; Sync Stock</button>
       </div>
     </form>
   </div></div>

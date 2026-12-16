@@ -33,7 +33,7 @@ $pageTitle = 'Lubes Opening Quantity';
 </div>
 <div class="card mb-3">
  <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
-  <div><h2>Lubes Opening Stock</h2><p>Saved Bunk / Table opening quantities for the selected baseline date.</p></div>
+  <div><h2>Lubes Opening Stock</h2><p>Saved Bunk / Table opening quantities and current physical stock.</p></div>
   <span class="badge bg-secondary" id="olubeCount">0 products</span>
  </div>
  <div class="card-body">
@@ -41,11 +41,11 @@ $pageTitle = 'Lubes Opening Quantity';
   <p class="small muted">Selected baseline date: <strong id="olubeDateDisplay">—</strong>. The quantity on that date is carried forward as the next day's opening stock.</p>
   <div class="table-responsive">
    <table class="table table-hover align-middle">
-    <thead class="table-light"><tr><th>SL No</th><th>Lube Product</th><th>Opening Quantity</th></tr></thead>
-    <tbody id="olubeListRows"><tr><td colspan="3" class="text-center muted py-4">Loading lube products...</td></tr></tbody>
+    <thead class="table-light"><tr><th>SL No</th><th>Lube Product</th><th>Opening Quantity</th><th>Current Bunk Stock</th></tr></thead>
+    <tbody id="olubeListRows"><tr><td colspan="4" class="text-center muted py-4">Loading lube products...</td></tr></tbody>
    </table>
   </div>
-  <p class="small muted">This sets a dated reporting baseline. It does not change live physical stock, create purchases, or overwrite existing sales and inventory movements.</p>
+  <p class="small muted">Saving applies the end-of-day opening balance to live Bunk / Table stock, preserving subsequent stock movements. Re-saving an unchanged balance does not add stock twice. No purchase or supplier bill is created. Stock cost is unchanged.</p>
   <div class="d-flex flex-wrap gap-2 justify-content-end mt-3">
    <a href="module-dashboard.php" class="btn btn-outline-secondary" id="olubeBack"><i data-lucide="arrow-left"></i> Set Opening Balance</a>
    <button type="button" class="btn btn-primary" id="olubeEdit" disabled><i data-lucide="square-pen"></i> Edit Opening Quantity</button>
@@ -75,11 +75,12 @@ $pageTitle = 'Lubes Opening Quantity';
    const target=e('olubeListRows');target.replaceChildren();
    e('olubeCount').textContent=state.items.length+' products';
    e('olubeDateDisplay').textContent=dateDisplay(state.date);
-   if(!state.items.length){const r=el('tr'),c=el('td','text-center muted py-4','No active lube products. Add them in Lubes Inventory first.');c.colSpan=3;r.append(c);target.append(r);return;}
+   if(!state.items.length){const r=el('tr'),c=el('td','text-center muted py-4','No active lube products. Add them in Lubes Inventory first.');c.colSpan=4;r.append(c);target.append(r);return;}
    state.items.forEach((item,i)=>{
      const row=el('tr');row.append(el('td','',i+1));
      const name=el('td');name.append(el('strong','',item.name));name.append(el('small','d-block muted',item.sku||''));row.append(name);
      row.append(el('td','',item.quantity===null?'Not set':item.quantity+' '+(item.unit||'')));
+     row.append(el('td','',String(item.live_quantity??'0')+' '+(item.unit||'')));
      target.append(row);
    });
  }
@@ -178,14 +179,14 @@ $pageTitle = 'Lubes Opening Quantity';
        await load(state.date);
      }catch(err){
        message('olubeModalError',err.message||'Unable to update opening quantities.');
-       window.showToast(err.message||'Unable to update opening quantities.',{type:'danger',duration:3});
+       window.showToast(err.message||'Unable to update opening quantities.',{type:'danger',duration:0});
      }finally{busy(false);}
    });
    const warning=bootstrap.Modal.getOrCreateInstance(e('olubeWarningModal'),{backdrop:'static',keyboard:false});
    e('olubeWarningModal').addEventListener('hidden.bs.modal',()=>{
      if(allowed()&&state.items.length)openEditor();
    },{once:true});
-   await load().catch(()=>{});
+   await load(window.AppRuntime?.workingDate?.() || undefined).catch(()=>{});
    await setBack();
    warning.show();icons();
  });

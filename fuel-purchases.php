@@ -31,7 +31,7 @@ $pageTitle='Fuel Purchases';
 <section id="fpStep1">
 <div class="card mb-3"><div class="card-body">
   <div class="row g-3 align-items-end mb-3">
-    <div class="col-md-3"><label class="form-label fw-semibold" for="fpStartDate">Start Date *</label><input class="form-control" type="date" id="fpStartDate" required value="<?= web_h(date('Y-m-d')) ?>"></div>
+    <div class="col-md-3"><label class="form-label fw-semibold" for="fpStartDate">Start Date *</label><input class="form-control" type="date" id="fpStartDate" required data-working-date-default="day" value="<?= web_h(date('Y-m-d')) ?>"></div>
     <div class="col-md-3"><button type="button" class="btn btn-outline-primary" id="fpReport"><i data-lucide="file-spreadsheet"></i> Purchase Report (CSV)</button></div>
   </div>
   <div class="table-scroll"><table class="table table-bordered app-table align-middle">
@@ -118,7 +118,7 @@ state.fuels.forEach(f=>{let sum=0;e('fpEntryRows').querySelectorAll('tr[data-fue
 function stepTwo(){const entries=state.fuels.filter(f=>(state.chosen[f.id]||[]).length);
 if(!entries.length){toast('Select at least one fuel and compartment.','warning');return;}
 if(entries.some(f=>!state.tanks.some(t=>Number(t.fuel_type_id)===Number(f.id)))){toast('Create active tanks for all selected fuels first.','warning');return;}
-e('fpDate').value=e('fpStartDate').value;e('fpReceived').value=localDatetime();state.requestToken=newToken();buildEntry();e('fpStep1').hidden=true;e('fpStep2').hidden=false;notice('');window.scrollTo({top:0,behavior:'smooth'});}
+e('fpDate').value=e('fpStartDate').value;e('fpReceived').value=e('fpStartDate').value+'T'+localDatetime().slice(11);state.requestToken=newToken();buildEntry();e('fpStep1').hidden=true;e('fpStep2').hidden=false;notice('');window.scrollTo({top:0,behavior:'smooth'});}
 function toStepOne(){e('fpStep2').hidden=true;e('fpStep1').hidden=false;window.scrollTo({top:0,behavior:'smooth'});}
 function collect(){const fuels=[];
 for(const fuel of state.fuels){const codes=state.chosen[fuel.id]||[];if(!codes.length)continue;

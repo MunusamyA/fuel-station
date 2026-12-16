@@ -70,7 +70,7 @@ function lsv_historical_costs(PDO $db,int $branch,string $openingDay,string $clo
                 $prior=max(0.0,$r['quantity']);
                 $denominator=$prior+$delta;
                 $r['rate']=$prior>0&&$r['known']
-                    ? round(($prior*$r['rate']+$delta*$cost)/$denominator,6)
+                    ? erp_calc_weighted_movement_cost($prior,$r['rate'],$delta,$cost,$denominator)
                     : $cost;
                 if($prior>0&&!$r['known'])$r['estimated']=true;
                 $r['known']=true;
@@ -153,7 +153,7 @@ function lsv_report(PDO $db,int $branch,int $company,string $from,string $to,int
         $openRate=$openingKnown?(float)$openState['rate']:$currentRate;
         $closeRate=$closingKnown?(float)$closeState['rate']:$currentRate;
         $openingQty=round($openingQty,3);$closingQty=round($closingQty,3);
-        $openValue=round($openingQty*$openRate,2);$closeValue=round($closingQty*$closeRate,2);
+        $openValue=erp_calc_line_amount($openingQty,$openRate);$closeValue=erp_calc_line_amount($closingQty,$closeRate);
         $estimate=(abs($openingQty)>0.0005 && !$openingKnown) || (abs($closingQty)>0.0005 && !$closingKnown);
         $rows[]=['ref'=>encryptReference('lube-product',$id),'name'=>$p['name'],'sku'=>$p['sku'],
             'opening_rate'=>round($openRate,4),'opening_qty'=>$openingQty,'opening_value'=>$openValue,

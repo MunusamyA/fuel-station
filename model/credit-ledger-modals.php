@@ -34,7 +34,7 @@ declare(strict_types=1);
               <label class="form-label" for="clPayAmount">Amount *</label>
               <input type="text" inputmode="decimal" class="form-control" id="clPayAmount" placeholder="0.00" pattern="[0-9]+(\.[0-9]{1,2})?" required>
             </div>
-            <div class="col">
+            <div class="col-12" id="clDenomWrap" hidden><details><summary class="fw-semibold">Currency denominations (optional)</summary><div id="clDenomGrid" class="d-flex flex-wrap gap-2 py-2"></div><div class="small" id="clDenomTotal"></div></details></div><div class="col">
               <label class="form-label" for="clPayReference">Ref No</label>
               <input type="text" class="form-control" id="clPayReference" maxlength="100" autocomplete="off">
             </div>
@@ -79,8 +79,8 @@ declare(strict_types=1);
  <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
   <div class="modal-header"><h5 class="modal-title" id="clSlipActionsTitle">Action On Slip</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
   <div class="modal-body text-center"><p id="clSlipSummary"></p><div class="d-flex justify-content-center gap-2">
-   <button class="btn btn-primary" id="clSlipEditBtn" type="button">Edit</button><button class="btn btn-danger" id="clSlipCancelBtn" type="button">Cancel Slip</button>
-  </div></div>
+   <button class="btn btn-success" id="clSlipEditBtn" type="button"><i data-lucide="square-pen"></i> Edit</button><button class="btn btn-danger" id="clSlipCancelBtn" type="button"><i data-lucide="trash-2"></i> Delete</button>
+  </div><p class="small text-muted mt-2" id="clSlipRestriction" hidden>Financial corrections are restricted for paid, invoiced, finalized or locked slips.</p><div class="border-top pt-3 mt-3" id="clAttachmentArea"><label for="clAttachmentFile" class="form-label">Credit Slip Attachment (PDF, JPG, PNG, up to 2 MB)</label><input type="file" class="form-control" id="clAttachmentFile" accept=".pdf,.jpg,.jpeg,.png"><div class="d-flex justify-content-center gap-2 mt-2"><button class="btn btn-outline-primary btn-sm" type="button" id="clAttachmentSave">Upload</button><button class="btn btn-outline-secondary btn-sm" type="button" id="clAttachmentDownload" hidden>Download</button></div><div id="clAttachmentName" class="small text-muted mt-2"></div></div></div>
  </div></div>
 </div>
 
@@ -91,9 +91,9 @@ declare(strict_types=1);
    <div class="col-12"><label class="form-label" for="clEditCustomer">Credit Customer</label><input class="form-control" id="clEditCustomer" readonly></div>
    <div class="col-12"><label class="form-label" for="clEditSlipNo">Slip Number *</label><input class="form-control" id="clEditSlipNo" maxlength="50" required></div>
    <div class="col-6"><label class="form-label" for="clEditFuel">Fuel Type</label><input class="form-control" id="clEditFuel" readonly></div>
-   <div class="col-6"><label class="form-label" for="clEditQty">Quantity</label><input class="form-control" id="clEditQty" readonly></div>
+   <div class="col-6"><label class="form-label" for="clEditQty">Quantity</label><input class="form-control" id="clEditQty" inputmode="decimal" required maxlength="9"></div>
    <div class="col-6"><label class="form-label" for="clEditRate">Rate</label><input class="form-control" id="clEditRate" readonly></div>
-   <div class="col-6"><label class="form-label" for="clEditAmount">Amount</label><input class="form-control" id="clEditAmount" readonly></div>
+   <div class="col-6"><label class="form-label" for="clEditAmount">Amount</label><input class="form-control" id="clEditAmount" inputmode="decimal" required maxlength="11"></div>
    <div class="col-12"><label class="form-label" for="clEditVehicle">Vehicle Number</label><input class="form-control" id="clEditVehicle" maxlength="30"></div>
    <div class="col-12"><label class="form-label" for="clEditDriver">Driver Name</label><input class="form-control" id="clEditDriver" maxlength="150"></div>
    <div class="col-12"><label class="form-label" for="clEditTerminal">Terminal Bill Number</label><input class="form-control" id="clEditTerminal" maxlength="80"></div>
@@ -104,9 +104,9 @@ declare(strict_types=1);
 
 <div class="modal fade" id="clSlipCancelModal" tabindex="-1" aria-labelledby="clSlipCancelTitle" aria-hidden="true">
  <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
-  <div class="modal-header"><h5 class="modal-title" id="clSlipCancelTitle">Cancel Credit Slip</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+  <div class="modal-header"><h5 class="modal-title" id="clSlipCancelTitle">Delete Credit Slip</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
   <form id="clSlipCancelForm"><div class="modal-body">
-    <label class="form-label" for="clCancelReason">Reason for Cancellation *</label><textarea class="form-control" id="clCancelReason" maxlength="255" rows="2" required></textarea>
-  </div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Back</button><button type="submit" class="btn btn-danger" id="clCancelSave">Cancel Slip</button></div></form>
+    <label class="form-label" for="clCancelReason">Reason for Deletion *</label><textarea class="form-control" id="clCancelReason" maxlength="255" rows="2" required></textarea>
+  </div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Back</button><button type="submit" class="btn btn-danger" id="clCancelSave">Delete Slip</button></div></form>
  </div></div>
 </div>

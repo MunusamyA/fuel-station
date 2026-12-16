@@ -14,7 +14,7 @@ function bl_text(mixed $raw,int $max,bool $required=false): string {if(!is_strin
 function bl_amount(mixed $raw): string {if(!is_string($raw)||!preg_match('/^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$/D',$raw)||bl_cents($raw)<=0)bl_fail('Enter a positive amount with up to two decimals.');return bl_decimal(bl_cents($raw));}
 function bl_cents(string $amount): int {if(!preg_match('/^-?\d{1,16}(?:\.\d{1,2})?$/D',$amount))bl_fail('Invalid recorded amount.',409);$neg=str_starts_with($amount,'-');$p=explode('.',ltrim($amount,'-'),2);$n=(int)($p[0].str_pad($p[1]??'',2,'0'));return $neg?-$n:$n;}
 function bl_decimal(int $n): string {$s=(string)$n;$neg=$n<0;$s=str_pad(ltrim($s,'-'),3,'0',STR_PAD_LEFT);return ($neg?'-':'').substr($s,0,-2).'.'.substr($s,-2);}
-function bl_add(int $a,int $b): int {if(($b>0&&$a>PHP_INT_MAX-$b)||($b<0&&$a<PHP_INT_MIN-$b))bl_fail('Ledger total exceeds supported range.',409);return $a+$b;}
+function bl_add(int $a,int $b): int {return erp_calc_add_cents($a,$b);}
 /** Stable account keys; linked masters use the real account ID with historical master aliases. */
 function bl_banks(PDO $db,int $branch): array {
  $accounts=[];foreach(bl_rows($db,'SELECT id,bank_name,account_type,status,opening_balance,opening_balance_date FROM bank_accounts WHERE branch_id=? ORDER BY bank_name,id',[$branch]) as $a){$accounts[(int)$a['id']]=$a;}
@@ -52,9 +52,9 @@ function bl_report(array $bank,array $moves,string $from,string $to): array {
  $base=$bank['date'];$running=$base&&$bank['opening']!==null&&$base<=$to?bl_cents((string)$bank['opening']):null;$opening=$running;
  if($base&&$base>$from)$opening=null;$inc=0;$out=0;$rows=[];
  foreach($moves as $m){$i=$m['incoming']===null?0:bl_cents((string)$m['incoming']);$o=$m['outgoing']===null?0:bl_cents((string)$m['outgoing']);
-  if($m['date']<$from){if($running!==null&&$m['date']>$base){$running=bl_add($running,$i-$o);$opening=$running;}continue;}
+  if($m['date']<$from){if($running!==null&&$m['date']>$base){$running=erp_calc_checked_balance_cents($running,$i,$o);$opening=$running;}continue;}
   $inc=bl_add($inc,$i);$out=bl_add($out,$o);
-  if($running!==null&&$m['date']>$base)$running=bl_add($running,$i-$o);
+  if($running!==null&&$m['date']>$base)$running=erp_calc_checked_balance_cents($running,$i,$o);
   $m['balance']=$running!==null&&$m['date']>$base?bl_decimal($running):null;$m['included_in_baseline']=$base!==null&&$m['date']<=$base;$rows[]=$m;
  }
  return ['opening'=>$opening===null?null:bl_decimal($opening),'baseline_date'=>$base,'baseline_amount'=>$bank['opening'],'closing'=>$running===null?null:bl_decimal($running),'incoming'=>bl_decimal($inc),'outgoing'=>bl_decimal($out),'rows'=>$rows];

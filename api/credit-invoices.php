@@ -97,7 +97,7 @@ function ci_invoice(PDO $db,int $branch,int $id,bool $lock=false): array {
     if(!$row)ci_fail('Credit invoice not found in your branch.',404);
     $total=ci_money((string)$row['bill_total'],true);$paid=ci_money((string)$row['collected'],true);
     $row['total_amount']=ci_fmt($total);$row['received_amount']=ci_fmt($paid);
-    $row['balance_amount']=ci_fmt(max(0,$total-$paid));
+    $row['balance_amount']=ci_fmt(erp_calc_due_cents($total,$paid));
     $row['payment_status']=(int)$row['status']===3?'Cancelled':($total-$paid<=0?'Paid':($paid>0?'Part Paid':'Pending'));
     $row['ref']=ci_invoice_ref((int)$id);$row['customer_ref']=ci_account_ref((int)$row['indent_group_id']);
     return $row;
@@ -111,7 +111,7 @@ function ci_list(PDO $db,int $branch,string $from,string $to,int $group,string $
     $rows=[];$pending=0;$paid=0;$pendingCount=0;$paidCount=0;
     foreach($items as $r){
         $total=ci_money((string)$r['bill_total'],true);$received=ci_money((string)$r['collected'],true);
-        $due=max(0,$total-$received);$state=(int)$r['status']===3?'Cancelled':($due===0?'Paid':($received>0?'Part Paid':'Pending'));
+        $due=erp_calc_due_cents($total,$received);$state=(int)$r['status']===3?'Cancelled':($due===0?'Paid':($received>0?'Part Paid':'Pending'));
         if($state!=='Cancelled'){ $pending+=$due;$paid+=min($received,$total);if($due)$pendingCount++;else $paidCount++; }
         if($status==='pending'&&(!in_array($state,['Pending','Part Paid'],true)))continue;
         if($status==='paid'&&$state!=='Paid')continue;
@@ -350,7 +350,18 @@ try{
     $access=require_permission('credit-invoices.php',$action);$user=$access['user'];$menu=(int)$access['menu']['id'];
     [$branch,$company,$business]=ci_scope($db,$user);
     if($method==='GET'){
-        if($op==='bootstrap')json_success('Invoice options loaded.',ci_bootstrap($db,$branch,$company,$user));
+        if($op==='bootstrap'){
+            $options=ci_bootstrap($db,$branch,$company,$user);
+            // References are randomized. Preserve the incoming authorized customer token
+            // in the matching option, rather than comparing fresh ciphertext strings.
+            if(isset($_GET['customer_ref']) && $_GET['customer_ref']!==''){
+                $ref=(string)$_GET['customer_ref'];$id=ci_customer_id($ref,$branch,$db);
+                foreach($options['customers'] as &$customer){
+                    if(ci_decode_ref($customer['ref'],'credit-customer')===$id){$customer['ref']=$ref;break;}
+                }unset($customer);
+            }
+            json_success('Invoice options loaded.',$options);
+        }
         if($op==='list'){
             $from=ci_date($_GET['from']??date('Y-m-d',strtotime('-1 year')),'Start Date');$to=ci_date($_GET['to']??ci_today(),'End Date');
             $group=empty($_GET['customer_ref'])?0:ci_customer_id($_GET['customer_ref'],$branch,$db);

@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/web-config.php';
+// Cache-bust the shared runtime before any Working Date calls in this header.
+$workingRuntimePath = __DIR__ . '/../assets/js/runtime.js';
+$workingRuntimeHash = is_readable($workingRuntimePath) ? hash_file('sha256', $workingRuntimePath) : false;
+$workingRuntimeVersion = $workingRuntimeHash ? substr($workingRuntimeHash, 0, 16) : 'working-date-fix-1';
 $commonPageTitle = isset($pageTitle) && $pageTitle !== '' ? (string)$pageTitle : app_name();
 ?>
 <header class="topbar">
@@ -8,14 +12,12 @@ $commonPageTitle = isset($pageTitle) && $pageTitle !== '' ? (string)$pageTitle :
         <button class="icon-button hover-primary" id="sidebarCollapseToggle" type="button" aria-controls="appSidebar" aria-label="Toggle sidebar" aria-expanded="true" title="Toggle sidebar"><i data-lucide="menu"></i></button>
         <div class="topbar-page-title"><strong><?php echo web_h($commonPageTitle); ?></strong><small id="appCompanyBranch"><?php echo web_h(app_name()); ?></small></div>
     </div>
-    <div class="topbar-search-wrap">
-        <i data-lucide="search" aria-hidden="true"></i>
-        <input type="search" id="appGlobalNavSearch" autocomplete="off" placeholder="Search modules and pages..." aria-label="Search permitted modules" aria-controls="appGlobalSearchResults">
-        <span class="topbar-search-shortcut">/</span>
-        <div id="appGlobalSearchResults" class="topbar-search-results" hidden></div>
-    </div>
     <div class="topbar-actions">
-        <button class="icon-button topbar-mobile-search-toggle" id="appMobileSearchButton" type="button" aria-label="Search modules and pages" aria-controls="appGlobalNavSearch" aria-expanded="false" title="Search modules"><i data-lucide="search"></i></button>
+        <div id="appWorkingDateWrap" hidden class="align-items-center gap-1" style="min-width:0;flex-shrink:0">
+            <label for="appWorkingDate" class="small fw-semibold text-nowrap d-none d-xl-inline">Working Date</label>
+            <input id="appWorkingDate" type="date" class="form-control form-control-sm" style="width:130px;max-width:32vw" aria-label="Working date (duty and transactions)" title="Working Date — select the actual business date">
+            <button type="button" id="appWorkingToday" class="btn btn-sm btn-outline-secondary" title="Reset working date to today" aria-label="Reset working date to today" hidden>Today</button>
+        </div>
         <button class="icon-button appearance-toggle" id="appearanceToggle" type="button" aria-label="Dark mode" title="Dark mode"><i data-lucide="moon"></i></button>
         <div class="top-dropdown notification-wrap" id="notificationWrap">
             <button class="icon-button" id="notificationButton" type="button" aria-controls="notificationMenu" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" title="Notifications"><i data-lucide="bell"></i><span class="badge-dot hidden" id="notificationBadge">0</span></button>
@@ -35,5 +37,39 @@ $commonPageTitle = isset($pageTitle) && $pageTitle !== '' ? (string)$pageTitle :
         </div>
     </div>
 </header>
+<script src="assets/js/runtime.js?v=<?= web_h($workingRuntimeVersion) ?>"></script>
+<script>
+(function(){
+ var r=window.AppRuntime,wrap=document.getElementById('appWorkingDateWrap'),input=document.getElementById('appWorkingDate'),reset=document.getElementById('appWorkingToday');
+ if(!r||typeof r.workingScope!=='function'||typeof r.workingDate!=='function'||typeof r.setWorkingDate!=='function'||typeof r.actualToday!=='function'||typeof r.validWorkingDate!=='function'){
+  console.error('Working Date runtime is missing or outdated. Deploy assets/js/runtime.js and reload.');
+  wrap.hidden=false;wrap.style.display='flex';input.disabled=true;input.title='Working Date runtime unavailable. Reload after updating runtime.js.';
+  return;
+ }
+ if(!r.workingScope())return;
+ wrap.hidden=false;wrap.style.display='flex';input.min='2000-01-01';input.max=r.actualToday();input.value=r.workingDate();reset.hidden=input.value===r.actualToday();
+ input.classList.toggle('border-warning',!reset.hidden);
+ function change(d){
+  if(d===r.workingDate()){input.value=d;return;}
+  if(!r.validWorkingDate(d)){input.value=r.workingDate();input.reportValidity();return;}
+  if(!r.setWorkingDate(d)){input.value=r.workingDate();return;}
+  navigateForDate();
+ }
+ input.addEventListener('change',function(){change(input.value);});reset.addEventListener('click',function(){change(r.actualToday());});
+ function navigateForDate(){
+  var u=new URL(location.href);
+  // A shift reference identifies one specific duty, not a date filter.
+  // Changing the business date must abandon that record and load a fresh list.
+  if(u.pathname.split('/').pop()==='cashier-shift-closing.php'){
+   var page=document.querySelector('.shift-close-page');if(page)page.classList.add('sc-date-unavailable');
+   u=new URL('cashiers-on-duty.php',u);u.search='';u.hash='';
+  }else{
+   ['date','from','to','duty_date','working_date'].forEach(function(k){u.searchParams.delete(k);});
+  }
+  location.replace(u.href);
+ }
+ window.addEventListener('pageshow',function(e){if(e.persisted&&input.value!==r.workingDate())navigateForDate();});
+})();
+</script>
 <?php require __DIR__ . '/modal.php'; ?>
 <script src="assets/js/appearance.js"></script>

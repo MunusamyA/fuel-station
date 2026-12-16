@@ -182,6 +182,8 @@ $pageTitle = 'All Cashier Duty History';
 .duty-history .dh-detail-table {width:100%;border-collapse:collapse;margin-top:10px;color:var(--ui-text-2);font-size:12px}
 .duty-history .dh-detail-table th {background:var(--ui-table-head-bg,var(--ui-surface-2));color:var(--ui-table-header-color,var(--ui-text-2));padding:9px;border-bottom:1px solid var(--dh-border)}
 .duty-history .dh-detail-table td {border-bottom:1px solid var(--dh-border);padding:9px}
+.duty-history .dh-detail-table th,.duty-history .dh-detail-table td {vertical-align:middle}
+.duty-history .dh-detail-table td {overflow-wrap:anywhere}
 @media(max-width:1150px) {
     .duty-history .dh-panels {grid-template-columns:1fr}
 }
@@ -247,16 +249,18 @@ $pageTitle = 'All Cashier Duty History';
 const el=id=>document.getElementById(id);
 const params=new URLSearchParams(location.search);
 function todayLocal(){const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const m={};parts.forEach(x=>{m[x.type]=x.value;});return m.year+'-'+m.month+'-'+m.day;}
-const initDate=/^\d{4}-\d{2}-\d{2}$/.test(params.get('date')||'')?params.get('date'):todayLocal();
+const initDate=/^\d{4}-\d{2}-\d{2}$/.test(params.get('date')||'')?params.get('date'):AppRuntime.workingDate();
 let selectedDate=initDate,viewMonth=initDate.slice(0,7),lastData=null,lastDetail=null,busy=false,reqId=0;
 const fmtDate=s=>{const a=String(s||'').split('-');if(a.length!==3)return '—';const d=new Date(Date.UTC(Number(a[0]),Number(a[1])-1,Number(a[2])));return new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(d);};
 const fmtTime=s=>{if(!s)return '—';const time=String(s).split(' ')[1];if(!time)return '—';const m=/^(\d{2}):(\d{2})/.exec(time);if(!m)return time;let h=Number(m[1]);return (h%12||12)+':'+m[2]+' '+(h>=12?'PM':'AM');};
+const fmtQty=n=>n===null||n===undefined?'—':Number(n).toLocaleString('en-IN',{minimumFractionDigits:3,maximumFractionDigits:3});
 const fmtMoney=n=>n===null||n===undefined?'—':'₹ '+Number(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const make=(tag,cls,text)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(text!==undefined)x.textContent=String(text);return x;};
 const icon=(name)=>{const x=make('i');x.setAttribute('data-lucide',name);return x;};
 const icons=()=>{if(window.lucide)window.lucide.createIcons();};
 const error=msg=>{const x=el('dhError');x.textContent=msg||'';x.hidden=!msg;};
 const api=(query)=>App.api('api/cashier-duty-history.php?'+query);
+const historyToast=txt=>window.showToast?.(txt,{type:'danger',duration:0,title:'Duty History Error'});
 const setBusy=v=>{busy=v;el('dhPrevMonth').disabled=v;el('dhNextMonth').disabled=v;};
 function renderCalendar(data){
  const [y,m]=viewMonth.split('-').map(Number);const start=new Date(y,m-1,1).getDay();const days=new Date(y,m,0).getDate();
@@ -292,14 +296,24 @@ function renderDay(data){
   for(const item of entries){
    const row=make('tr');const tdName=make('td');
    const name=make('span','dh-name',item.cashier);tdName.append(name,make('br'));
-   const state=make('span','dh-status '+(item.status==='Completed'?'closed':'open'),item.status);
+   const pending=item.status==='Completed'&&!item.finalized;
+   const state=make('span','dh-status '+(item.status==='Completed'?'closed':'open'),pending?'Reconciliation Pending':item.status);
    tdName.append(state);
-   const tdTime=make('td');tdTime.append(make('div','',fmtDate(String(item.started_at).slice(0,10))),make('div','',fmtTime(item.started_at)));
+   const tdTime=make('td');tdTime.append(make('div','','Start: '+fmtDate(String(item.started_at).slice(0,10))+' '+fmtTime(item.started_at)),make('div','small text-muted',item.ended_at?'End: '+fmtDate(String(item.ended_at).slice(0,10))+' '+fmtTime(item.ended_at):'Still open'));
    const tdActions=make('td');const wrap=make('div','dh-actions');
+   const permissions=(data.allowed_actions||[]).map(Number);
+   const canEditOpen=item.status==='On Duty' && [1,3].every(a=>permissions.includes(a));
+   const canEditClosed=item.status==='Completed' && item.finalized && [1,3,12,45].every(a=>permissions.includes(a));
+   const edit=action('Edit Duty','square-pen','edit',()=>{
+     if(canEditClosed){openDetails(item.ref,true);return;}
+     if(!canEditOpen)return;
+     if(!AppRuntime.setWorkingDate(data.date||selectedDate)){historyToast('Unable to select the duty working date. Set it in the header and retry.');return;}
+     location.href='cashier-shift-closing.php?shift_ref='+encodeURIComponent(item.ref);
+   },!canEditOpen&&!canEditClosed);
+   edit.title=canEditClosed?'Edit completed duty — reopen for correction':canEditOpen?'Edit ongoing duty':item.status==='Cancelled'?'Cancelled duties cannot be edited':item.status==='Completed'&&!item.finalized?'No finalized reconciliation. Review View Details.':'Missing permission to edit or reopen duty';
    wrap.append(action('Print Summary','printer','summary',()=>printRecord(item.ref,false)),
                action('Print Details','printer','detail',()=>printRecord(item.ref,true)),
-               action('View Details','eye','view',()=>openDetails(item.ref)),
-               action('Edit Duty','square-pen','edit',()=>{location.href='cashier-shift-closing.php?shift_ref='+encodeURIComponent(item.ref);},item.status!=='On Duty'));
+               action('View Details','eye','view',()=>openDetails(item.ref)),edit);
    tdActions.append(wrap);row.append(tdName,tdTime,tdActions);tbody.append(row);
   }
   table.append(tbody);const scroll=make('div','dh-table-scroll');scroll.append(table);group.append(scroll);root.append(group);
@@ -311,44 +325,69 @@ async function load(){
  try{
  const res=await api('operation=calendar&month='+encodeURIComponent(viewMonth)+'&date='+encodeURIComponent(selectedDate));
  if(seq!==reqId)return;lastData=res.data||{};renderCalendar(lastData);renderDay(lastData);
- }catch(e){if(seq!==reqId)return;error(e.message||'Unable to load duty history.');el('dhDaily').replaceChildren(make('p','dh-no-data','Unable to load duty records.'));}
+ }catch(e){if(seq!==reqId)return;error(e.message||'Unable to load duty history.');historyToast(e.message||'Unable to load duty history.');el('dhDaily').replaceChildren(make('p','dh-no-data','Unable to load duty records.'));}
  finally{if(seq===reqId)setBusy(false);}
 }
 function moveMonth(delta){if(busy)return;const [y,m]=viewMonth.split('-').map(Number);const newDt=new Date(y,m-1+delta,1);viewMonth=newDt.getFullYear()+'-'+String(newDt.getMonth()+1).padStart(2,'0');selectedDate=viewMonth+'-01';load();}
 async function getDetails(ref){const res=await api('operation=details&shift_ref='+encodeURIComponent(ref));return res.data||{};}
 const detailField=(name,val)=>{const x=make('div','dh-detail-row');x.append(make('small','',name),make('strong','',val));return x;};
-function tableFor(cols,rows){const tab=make('table','dh-detail-table');const head=make('thead'),tr=make('tr');cols.forEach(c=>tr.append(make('th','',c)));head.append(tr);tab.append(head);const body=make('tbody');rows.forEach(arr=>{const r=make('tr');arr.forEach(v=>r.append(make('td','',v)));body.append(r);});tab.append(body);return tab;}
-function showDetails(d){const b=el('dhDetailsBody');b.replaceChildren();el('dhDetailsTitle').textContent=d.cashier+' – '+d.shift;
+function tableFor(cols,rows){const tab=make('table','dh-detail-table');const head=make('thead'),tr=make('tr');cols.forEach(c=>tr.append(make('th','',c)));head.append(tr);tab.append(head);const body=make('tbody');rows.forEach(arr=>{const r=make('tr');arr.forEach(v=>r.append(make('td','',v)));body.append(r);});tab.append(body);const wrap=make('div','table-responsive');wrap.append(tab);return wrap;}
+const gunColumns=['Gun','Fuel','Opening','Closing','Testing','Sales Qty (L)','Sales Amount'];
+const creditColumns=['Slip No','Credit Customer Name','Qty (L)','Rate','Amount'];
+function gunReportRows(d){
+ const guns=d.guns||[];
+ const rows=guns.map(g=>[g.name,g.fuel,fmtQty(g.opening),fmtQty(g.closing),fmtQty(g.testing),fmtQty(g.sales_qty),fmtMoney(g.sales_amount)]);
+ if(guns.length&&guns.every(g=>g.sales_qty!=null&&g.sales_amount!=null)&&d.fuel_sales_qty!=null&&d.fuel_sales_amount!=null){rows.push(['Total Fuel Sales','','','','',fmtQty(d.fuel_sales_qty),fmtMoney(d.fuel_sales_amount)]);}
+ return rows;
+}
+const collectionReportRows=d=>(d.breakdown||[]).map(t=>[t.name,t.amount==null?'—':(t.effect===-1&&Number(t.amount)!==0?'− ':t.effect===1&&Number(t.amount)!==0?'+ ':'')+fmtMoney(t.effect?Math.abs(Number(t.amount)):t.amount)]);
+const creditReportRows=d=>(d.credit_lines||[]).map(x=>[x.ref||'—',x.customer_name||'—',fmtQty(x.qty),fmtMoney(x.rate),fmtMoney(x.amount)]);
+function printTable(title,columns,rows){return '<h2>'+escapeHtml(title)+'</h2><table><thead><tr>'+columns.map(x=>'<th>'+escapeHtml(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+escapeHtml(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';}
+function showDetails(d,editMode=false){const b=el('dhDetailsBody');b.replaceChildren();el('dhDetailsTitle').textContent=d.cashier+' – '+d.shift;
  const fields=make('div','dh-detail-grid');
- [['Cashier',d.cashier],['Duty Date',fmtDate(d.date)],['Shift',d.shift],['Duty Status',d.status],['Started',d.started_at],['Ended',d.ended_at||'Still on duty'],['Expected Amount',d.finalized?fmtMoney(d.expected):'Not finalized'],['Received Amount',d.finalized?fmtMoney(d.declared):'Not finalized'],['Difference (+ Excess / − Shortage)',d.finalized?fmtMoney(d.difference):'Not finalized']].forEach(([a,v])=>fields.append(detailField(a,v)));
- b.append(fields,make('h3','fs-6 mt-4','Assigned Guns'),tableFor(['Gun','Fuel','Opening','Closing','Testing'],(d.guns||[]).map(g=>[g.name,g.fuel,g.opening??'—',g.closing??'—',g.testing??'—'])));
- if(d.finalized){b.append(make('h3','fs-6 mt-4','Amounts You Should Receive'),tableFor(['Particulars','Amount'],(d.breakdown||[]).map(t=>[t.name,fmtMoney(t.amount)])));b.append(make('h3','fs-6 mt-4','Declared Payment Methods'),tableFor(['Method','Amount'],(d.tenders||[]).map(t=>[t.name,fmtMoney(t.amount)])));if((d.credit_lines||[]).length)b.append(make('h3','fs-6 mt-4','Credit Sales'),tableFor(['Slip','Qty','Rate','Amount'],d.credit_lines.map(x=>[x.ref,x.qty,fmtMoney(x.rate),fmtMoney(x.amount)])));
+ [['Cashier',d.cashier],['Duty Date',fmtDate(d.date)],['Shift',d.shift],['Duty Status',d.status],['Started',d.started_at],['Ended',d.ended_at||'Still on duty'],['Net Collection Due',d.finalized?fmtMoney(d.expected):'Not finalized'],['Actual Received',d.finalized?fmtMoney(d.declared):'Not finalized'],['Difference (+ Excess / − Shortage)',d.finalized?fmtMoney(d.difference):'Not finalized']].forEach(([a,v])=>fields.append(detailField(a,v)));
+ b.append(fields,make('h3','fs-6 mt-4','Assigned Guns'),tableFor(gunColumns,gunReportRows(d)));
+ if(d.finalized){b.append(make('h3','fs-6 mt-4','Amounts You Should Receive'),tableFor(['Particulars','Amount'],collectionReportRows(d)));b.append(make('h3','fs-6 mt-4','Declared Payment Methods'),tableFor(['Method','Amount'],(d.tenders||[]).map(t=>[t.name,fmtMoney(t.amount)])));if(d.cash_handovers!=null)b.append(make('p','small text-muted mt-2','Cash handovers (included in actual receipts): '+fmtMoney(d.cash_handovers)));if((d.credit_lines||[]).length)b.append(make('h3','fs-6 mt-4','Credit Sales'),tableFor(creditColumns,creditReportRows(d)));
  if((d.lube_lines||[]).length)b.append(make('h3','fs-6 mt-4','Lubricant Sales'),tableFor(['Product','Qty','Rate','Amount'],d.lube_lines.map(x=>[x.name,x.qty,fmtMoney(x.rate),fmtMoney(x.amount)])));
  if(d.notes)b.append(make('p','mt-3','Notes: '+d.notes));}
- if(!d.finalized)b.append(make('p','alert alert-warning mt-3','Final reconciliation is not available for this duty.'));
+ if(d.finalized && [1,3,12,45].every(a=>(lastData?.allowed_actions||[]).map(Number).includes(a))){
+   const panel=make('div','border rounded p-3 mt-3');panel.append(make('h3','fs-6','Reopen Finalized Duty for Correction'));
+   panel.append(make('p','small text-muted','Use only if the recorded duty is incorrect. Reopening temporarily removes the final reconciliation, preserves actual receipts and meter inputs, and requires End Duty again. Locked days, conflicting duties and inconsistent reconciliation records can prevent reopening. Subsequent meter readings must remain consistent.'));
+   const reason=make('textarea','form-control mb-2');reason.placeholder='Reason for correction (5–255 characters)';reason.maxLength=255;reason.rows=2;panel.append(reason);
+   const label=make('label','d-flex gap-2 align-items-start mb-2 small');const confirm=make('input','form-check-input');confirm.type='checkbox';label.append(confirm,make('span','','I confirm the final reconciliation must be reopened and reviewed before posting again.'));panel.append(label);
+   const button=make('button','btn btn-warning btn-sm','Reopen for Correction');button.type='button';panel.append(button);
+   button.addEventListener('click',async()=>{if(reason.value.trim().length<5||!confirm.checked){historyToast('Enter a correction reason and confirm the reopening.');return;}if(!AppRuntime.setWorkingDate(d.date)){historyToast('Unable to select the duty working date. Set it in the header and retry.');return;}button.disabled=true;
+     try{const result=await App.api('api/cashier-shift-closing.php',{method:'POST',body:{operation:'reopen_completed',shift_ref:d.ref,previous_end:d.ended_at,revision:d.reopen_revision,reason:reason.value.trim(),confirm_reopen:true}});window.showToast?.(result.message,{type:'success',duration:5});
+       // Open the duty on its original date, not the browser's current date.
+       AppRuntime.setWorkingDate(result.data.duty_date);location.href='cashier-shift-closing.php?shift_ref='+encodeURIComponent(result.data.shift_ref);
+     }catch(e){historyToast(e.message||'Unable to reopen duty.');button.disabled=false;}
+   });if(editMode){b.prepend(panel);b.scrollTop=0;}else{b.append(panel);}
+ }
+ if(!d.finalized)b.append(make('p','alert alert-warning mt-3',d.status==='Completed'?'Reconciliation pending: the recorded duty has no finalized financial reconciliation. Review actual readings and collections before treating sales as final.':'Final reconciliation is not available for this duty.'));
  icons();
 }
-async function openDetails(ref){el('dhDetailsTitle').textContent='Duty Details';el('dhDetailsBody').textContent='Loading…';lastDetail=null;bootstrap.Modal.getOrCreateInstance(el('dhDetailsModal')).show();try{const d=await getDetails(ref);lastDetail=d;showDetails(d);}catch(e){el('dhDetailsBody').textContent=e.message||'Unable to load duty details.';}}
+async function openDetails(ref,editMode=false){el('dhDetailsTitle').textContent=editMode?'Edit Duty':'Duty Details';el('dhDetailsBody').textContent='Loading…';lastDetail=null;bootstrap.Modal.getOrCreateInstance(el('dhDetailsModal')).show();try{const d=await getDetails(ref);lastDetail=d;showDetails(d,editMode);}catch(e){el('dhDetailsBody').textContent=e.message||'Unable to load duty details.';historyToast(e.message||'Unable to load duty details.');}}
 function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function printMarkup(d,detailed){
  const h=(label,val)=>'<tr><th>'+escapeHtml(label)+'</th><td>'+escapeHtml(val)+'</td></tr>';
- const summary=[h('Cashier',d.cashier),h('Duty Date',fmtDate(d.date)),h('Shift',d.shift),h('Started',d.started_at),h('Ended',d.ended_at||'On Duty'),h('Status',d.status),h('Expected Amount',d.finalized?fmtMoney(d.expected):'Not finalized'),h('Received Amount',d.finalized?fmtMoney(d.declared):'Not finalized'),h('Difference',d.finalized?fmtMoney(d.difference):'Not finalized')].join('');
- let extra='';
+ const summary=[h('Cashier',d.cashier),h('Duty Date',fmtDate(d.date)),h('Shift',d.shift),h('Started',d.started_at),h('Ended',d.ended_at||'On Duty'),h('Status',d.status),h('Net Collection Due',d.finalized?fmtMoney(d.expected):'Not finalized'),h('Actual Received',d.finalized?fmtMoney(d.declared):'Not finalized'),h('Difference',d.finalized?fmtMoney(d.difference):'Not finalized')].join('');
+ let extra=printTable('Gun Readings & Fuel Sales',gunColumns,gunReportRows(d));
+ if((d.credit_lines||[]).length)extra+=printTable('Credit Sales',creditColumns,creditReportRows(d));
+ if(!d.finalized)extra+='<p>Final reconciliation is not available for this duty. Unverified sales values are shown as —.</p>';
+ if(d.finalized&&d.breakdown?.length)extra+=printTable('Net Collection Breakdown',['Particulars','Amount'],collectionReportRows(d));
  if(detailed){
-   const rows=(d.guns||[]).map(g=>'<tr>'+[g.name,g.fuel,g.opening??'—',g.closing??'—',g.testing??'—'].map(v=>'<td>'+escapeHtml(v)+'</td>').join('')+'</tr>').join('');
-   const amounts=(d.breakdown||[]).map(t=>'<tr><td>'+escapeHtml(t.name)+'</td><td>'+escapeHtml(fmtMoney(t.amount))+'</td></tr>').join('');
-   const credits=(d.credit_lines||[]).map(x=>'<tr>'+[x.ref,x.qty,fmtMoney(x.rate),fmtMoney(x.amount)].map(v=>'<td>'+escapeHtml(v)+'</td>').join('')+'</tr>').join('');
-   const lubes=(d.lube_lines||[]).map(x=>'<tr>'+[x.name,x.qty,fmtMoney(x.rate),fmtMoney(x.amount)].map(v=>'<td>'+escapeHtml(v)+'</td>').join('')+'</tr>').join('');
-   const pays=(d.tenders||[]).map(t=>'<tr><td>'+escapeHtml(t.name)+'</td><td>'+escapeHtml(fmtMoney(t.amount))+'</td></tr>').join('');
-   extra='<h2>Gun Readings</h2><table><thead><tr><th>Gun</th><th>Fuel</th><th>Opening</th><th>Closing</th><th>Testing</th></tr></thead><tbody>'+rows+'</tbody></table>'+(d.finalized?'<h2>Declared Payments</h2><table><thead><tr><th>Payment Method</th><th>Amount</th></tr></thead><tbody>'+pays+'</tbody></table>':'')+((d.credit_lines||[]).length?'<h2>Credit Sales</h2><table><thead><tr><th>Slip</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>'+credits+'</tbody></table>':'')+((d.lube_lines||[]).length?'<h2>Lubricant Sales</h2><table><thead><tr><th>Product</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>'+lubes+'</tbody></table>':'')+(d.notes?'<p><strong>Notes:</strong> '+escapeHtml(d.notes)+'</p>':'');
+   if(d.finalized)extra+=printTable('Declared Payments',['Payment Method','Amount'],(d.tenders||[]).map(t=>[t.name,fmtMoney(t.amount)]));
+   if(d.finalized&&d.cash_handovers!=null)extra+='<p>Cash handovers (included in actual receipts): '+escapeHtml(fmtMoney(d.cash_handovers))+'</p>';
+   if((d.lube_lines||[]).length)extra+=printTable('Lubricant Sales',['Product','Qty','Rate','Amount'],d.lube_lines.map(x=>[x.name,fmtQty(x.qty),fmtMoney(x.rate),fmtMoney(x.amount)]));
+   if(d.notes)extra+='<p><strong>Notes:</strong> '+escapeHtml(d.notes)+'</p>';
  }
- return '<!doctype html><html><head><meta charset="utf-8"><title>'+escapeHtml(d.cashier)+' – Duty '+(detailed?'Details':'Summary')+'</title><style>body{font:14px Arial,sans-serif;margin:25px;color:#132d3a}h1{text-align:center;font-size:23px}h2{font-size:17px;margin-top:24px}table{width:100%;border-collapse:collapse;margin:13px 0}td,th{border:1px solid #bbc9d3;padding:8px;text-align:left}thead th{background:#22b4dc}tbody th{width:35%;background:#f3f7fa}.meta{text-align:center;color:#666;margin-bottom:15px}@media print{body{margin:6mm}thead th{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style></head><body><h1>Cashier Duty '+(detailed?'Details':'Summary')+'</h1><div class="meta">'+escapeHtml(fmtDate(d.date))+'</div><table>'+summary+'</table>'+extra+'</body></html>';
+ return '<!doctype html><html><head><meta charset="utf-8"><title>'+escapeHtml(d.cashier)+' – Duty '+(detailed?'Details':'Summary')+'</title><style>body{font:14px Arial,sans-serif;margin:25px;color:#132d3a}h1{text-align:center;font-size:23px}h2{font-size:17px;margin-top:24px}table{width:100%;border-collapse:collapse;margin:13px 0}td,th{border:1px solid #bbc9d3;padding:8px;text-align:left}thead th{background:#22b4dc}tbody th{width:35%;background:#f3f7fa}.meta{text-align:center;color:#666;margin-bottom:15px}@media print{body{margin:6mm;font-size:11px}td,th{padding:5px;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}thead th{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style></head><body><h1>Cashier Duty '+(detailed?'Details':'Summary')+'</h1><div class="meta">'+escapeHtml(fmtDate(d.date))+'</div><table>'+summary+'</table>'+extra+'</body></html>';
 }
 async function printRecord(ref,detailed){
  const w=window.open('about:blank','_blank');if(!w){error('Allow pop-ups to print duty records.');return;}
  w.document.write('<p style="font:16px Arial;padding:20px">Preparing duty report…</p>');w.document.close();
  try{const d=await getDetails(ref);w.document.open();w.document.write(printMarkup(d,detailed));w.document.close();w.focus();w.print();}
- catch(e){w.document.open();w.document.write('<p>Unable to load report. Please close this window.</p>');w.document.close();error(e.message||'Unable to print report.');}
+ catch(e){w.document.open();w.document.write('<p>Unable to load report. Please close this window.</p>');w.document.close();error(e.message||'Unable to print report.');historyToast(e.message||'Unable to print report.');}
 }
 document.addEventListener('DOMContentLoaded',()=>{
  if(!window.App){error('Application scripts failed to load.');return;}

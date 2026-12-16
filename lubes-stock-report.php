@@ -45,8 +45,8 @@ $today=date('Y-m-d');
 </div>
 <div class="card mb-3"><div class="card-body">
   <form id="lsvFilters"><div class="row row-cols-1 row-cols-md-2 row-cols-xl-4 g-3 align-items-end">
-   <div class="col"><label for="lsvFrom" class="form-label">Start Date <span class="text-danger">*</span></label><input id="lsvFrom" type="date" class="form-control" required max="<?php echo web_h($today); ?>" value="<?php echo web_h(date('Y-m-01')); ?>"></div>
-   <div class="col"><label for="lsvTo" class="form-label">End Date <span class="text-danger">*</span></label><input id="lsvTo" type="date" class="form-control" required max="<?php echo web_h($today); ?>" value="<?php echo web_h($today); ?>"></div>
+   <div class="col"><label for="lsvFrom" class="form-label">Start Date <span class="text-danger">*</span></label><input id="lsvFrom" type="date" class="form-control" required max="<?php echo web_h($today); ?>" data-working-date-default="month" value="<?php echo web_h(date('Y-m-01')); ?>"></div>
+   <div class="col"><label for="lsvTo" class="form-label">End Date <span class="text-danger">*</span></label><input id="lsvTo" type="date" class="form-control" required max="<?php echo web_h($today); ?>" data-working-date-default="day" value="<?php echo web_h($today); ?>"></div>
    <div class="col"><label for="lsvLocation" class="form-label">Stock Location</label><select id="lsvLocation" class="form-select"><option value="0">All Locations</option><option value="2">Bunk / Table</option><option value="1">Godown</option></select></div>
    <div class="col"><label for="lsvSearch" class="form-label">Search Lube</label><input id="lsvSearch" type="search" class="form-control" placeholder="Name or SKU"></div>
    <div class="col"><button id="lsvShowReport" type="submit" class="btn btn-primary"><i data-lucide="search"></i> Show Report</button></div>

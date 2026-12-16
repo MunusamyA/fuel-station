@@ -491,7 +491,7 @@ $pageTitle='Daily Summary Report';
  const byId=(id)=>document.getElementById(id), API='api/dsr.php';
  const dateToday=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
  const requestedDate=new URLSearchParams(location.search).get('date')||'';
- const initialDate=/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)&&requestedDate<=dateToday()&&Number.isFinite(Date.parse(requestedDate))&&new Date(requestedDate).toISOString().slice(0,10)===requestedDate?requestedDate:dateToday();
+ const initialDate=/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)&&requestedDate<=dateToday()&&Number.isFinite(Date.parse(requestedDate))&&new Date(requestedDate).toISOString().slice(0,10)===requestedDate?requestedDate:AppRuntime.workingDate();
  const state={date:initialDate,month:initialDate.slice(0,7),calendar:[],data:null,filtersReady:false,busy:false,calendarSummaries:new Map(),calendarSummaryRequest:0,selectedDuty:null};
  const dsrRecordTables=new Map();
  const dsrGunTables=[];

@@ -66,15 +66,15 @@ foreach ($attendance->fetchAll(PDO::FETCH_ASSOC) as $mark) {
     $presentDays += $fraction;
     if ($fraction === 0.5) $half++; else $full++;
     if ($salaryType === 2) {
-        $earned += $rate * $fraction;
+        $earned += erp_calc_salary_day($rate,$fraction,$salaryType,1);
     } else {
         // Calendar-day pro rata. The ERP currently has no paid leave/weekly-off schedule.
         $monthDays = (int)(new DateTimeImmutable($mark['attendance_date']))->format('t');
-        $earned += ($rate / $monthDays) * $fraction;
+        $earned += erp_calc_salary_day($rate,$fraction,$salaryType,$monthDays);
     }
 }
 $notMarked = max(0, $periodDays - $full - $half - $absent);
-$bata = round((float)$employee['bata_per_duty'] * $presentDays, 2);
+$bata = erp_calc_line_amount((float)$employee['bata_per_duty'],$presentDays);
 
 $ledger = $pdo->prepare('SELECT COALESCE(SUM(CASE
       WHEN entry_type = 1 AND opening_side = 2 THEN -amount

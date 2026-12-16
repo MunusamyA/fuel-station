@@ -138,7 +138,7 @@ try {
         if(!$stock)throw new RuntimeException('Unable to lock location stock.');
         $current=round((float)$stock['quantity'],3);
         if(abs($current-$input['expected'])>0.0001)throw new DomainException('Stock changed during inspection. Refresh the list and recount before settling.');
-        $variance=round($input['actual']-$current,3);$unitCost=(float)$stock['average_cost'];
+        $variance=erp_calc_stock_variance($input['actual'],$current);$unitCost=(float)$stock['average_cost'];
         $addLine->execute([$inspectionId,$id,$current,$input['actual'],$unitCost]);
         if(abs($variance)>0.0001){
             $setStock->execute([$input['actual'],$branch,$id,$loc]);

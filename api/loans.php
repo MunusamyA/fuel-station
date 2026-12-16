@@ -40,9 +40,9 @@ function ln_party(PDO $db,int $branch,int $id,bool $lock=false): array {
     if(!$row)ln_error('Loan party not found in this branch.',404);
     return $row;
 }
-function ln_day(PDO $db,int $branch,bool $lock=false): array {
-    $s=$db->prepare('SELECT id,business_date FROM operational_days WHERE branch_id=? AND status=1 ORDER BY business_date DESC,id DESC LIMIT 1'.($lock?' FOR UPDATE':''));
-    $s->execute([$branch]);$d=$s->fetch(PDO::FETCH_ASSOC);
+function ln_day(PDO $db,int $branch,bool $lock=false,?string $date=null): array {
+    $s=$db->prepare('SELECT id,business_date FROM operational_days WHERE branch_id=? AND status=1'.($date!==null?' AND business_date=?':'').' ORDER BY business_date DESC,id DESC LIMIT 1'.($lock?' FOR UPDATE':''));
+    $s->execute($date!==null?[$branch,$date]:[$branch]);$d=$s->fetch(PDO::FETCH_ASSOC);
     if(!$d)ln_error('Open a business day before recording a loan.',409);
     return $d;
 }
@@ -120,11 +120,11 @@ function ln_ledger(PDO $db,int $branch,int $party,string $start,string $end): ar
     $rows=[['id'=>0,'entry_date'=>$start,'narration'=>'Opening Balance','taken'=>null,'given'=>null,'balance'=>$fmt($openingCents)]];
     $balance=$openingCents;$taken=0;$given=0;
     foreach($items as $entry){
-        $principal=(int)round((float)$entry['amount']*100);
+        $principal=erp_calc_cents((float)$entry['amount']);
         $interest=$entry['entry_type']==='LOAN'?(int)round((float)($entry['interest_amount']??0)*100):0;
-        $cents=$principal+$interest;
+        $cents=erp_calc_loan_total_cents($principal,$interest);
         $isTaken=$entry['direction']==='TAKEN';
-        $balance+=$isTaken?$cents:-$cents;
+        $balance=erp_calc_balance_cents($balance,$isTaken?$cents:0,$isTaken?0:$cents);
         if($isTaken)$taken+=$cents;else $given+=$cents;
         $label=$entry['party_name'].' · ';
         if($entry['entry_type']==='LOAN'){
@@ -231,7 +231,9 @@ try {
        if(!$method)ln_error('Select a valid payment method.');if((int)$method['requires_reference'] && $reference==='')ln_error('Reference number is required for this payment method.');
        $db->beginTransaction();try{
           $party=ln_party($db,$branch,$id,true);if(!(int)$party['status'])ln_error('Reactivate this loan party before adding a loan.',409);
-          $day=ln_day($db,$branch,true);if($due!==''&&$due<$day['business_date'])ln_error('Due date cannot be before the loan date.');
+          $entryDate=isset($data['entry_date'])?ln_date($data['entry_date']):null;
+          if($entryDate!==null&&$entryDate>(new DateTimeImmutable('now',new DateTimeZone('Asia/Kolkata')))->format('Y-m-d'))ln_error('Loan date cannot be in the future.');
+          $day=ln_day($db,$branch,true,$entryDate);if($due!==''&&$due<$day['business_date'])ln_error('Due date cannot be before the loan date.');
           $q=$db->prepare("INSERT INTO loan_entries(branch_id,party_id,entry_date,entry_type,direction,amount,payment_method_id,reference_no,request_token,due_date,notes,created_by,status) VALUES(?,?,?,'LOAN',?,?,?,?,?,?,?,?,1)");
           $q->execute([$branch,$id,$day['business_date'],$direction,$amount,$methodId,$reference?:null,$token,$due?:null,$notes?:null,$actor]);$entryId=(int)$db->lastInsertId();
           ln_audit($db,$branch,$company,$actor,ACTION_CREATE,$entryId,null,['party_id'=>$id,'direction'=>$direction,'amount'=>$amount,'payment_method_id'=>$methodId]);$db->commit();

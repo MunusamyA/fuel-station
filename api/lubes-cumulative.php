@@ -109,7 +109,7 @@ function lc_report(PDO $db,int $branch,int $company,string $from,string $to,int 
                 $isSnapshot=true;
             }
             $periodNet=(float)($m['period_net']??0);
-            $ending=$opening+$periodNet;
+            $ending=erp_calc_stock_running($opening,$periodNet);
             $open+=$opening;$close+=$ending;
             $purchase+=(float)($m['purchases']??0);
             $sold+=(float)($m['sales']??0);

@@ -95,9 +95,9 @@ function dip_guns(PDO $db,int $branch,int $dayId): array {
         $closed=(int)$g['closing_status']===2 && $g['closing_meter_value']!==null && $g['opening_meter_value']!==null;
         $saved=json_decode((string)($g['closing_json']??''),true);
         $test=$closed?max(0.,(float)($saved['readings'][$aid]['testing']??0)):0.;
-        $gross=$closed?round((float)$g['closing_meter_value']-(float)$g['opening_meter_value'],3):0.;
+        $gross=$closed?erp_calc_meter_volume((float)$g['opening_meter_value'],(float)$g['closing_meter_value']):0.;
         $good=$closed && $gross>=0 && $gross+0.00001>=$test;
-        $line=['assignment_id'=>$aid,'gun_code'=>$g['gun_code'],'fuel_type_id'=>(int)$g['fuel_type_id'],'tank_id'=>$tankId,'opening'=>$g['opening_meter_value'],'closing'=>$g['closing_meter_value'],'gross'=>round($gross,3),'testing'=>round($test,3),'sold'=>$good?round($gross-$test,3):0.,'posted'=>$good];
+        $line=['assignment_id'=>$aid,'gun_code'=>$g['gun_code'],'fuel_type_id'=>(int)$g['fuel_type_id'],'tank_id'=>$tankId,'opening'=>$g['opening_meter_value'],'closing'=>$g['closing_meter_value'],'gross'=>round($gross,3),'testing'=>round($test,3),'sold'=>$good?erp_calc_net_litres($gross,$test):0.,'posted'=>$good];
         if(!$tankId){$unmapped[]=$line;continue;}
         if(!isset($by[$tankId]))$by[$tankId]=['gross'=>0.,'testing'=>0.,'sold'=>0.,'rows'=>[],'pending'=>0];
         if(!$good){$by[$tankId]['pending']++;$pending++;if($closed)$invalid[]=$g['gun_code'].' has invalid totaliser/test quantities.';}
@@ -133,11 +133,11 @@ function dip_report(PDO $db,int $branch,int $company,string $date): array {
         $net=($m[1]??0)-($m[2]??0)+($m[3]??0)-($m[4]??0)+($m[5]??0)-($m[6]??0);
         $purchase=round($purchases[$tid]??0,3);
         $gross=round($meter['gross'],3);$test=round($meter['testing'],3);$sold=round($meter['sold'],3);
-        $expected=$open===null?null:round((float)$open+$purchase+$net-$gross,3);
+        $expected=$open===null?null:erp_calc_tank_expected((float)$open,$purchase,$net,$gross);
         $physical=$close===null?null:round((float)$close,3);
-        $dipSale=$open!==null&&$physical!==null?round((float)$open+$purchase+$net-$physical-$test,3):null;
-        $variation=$dipSale!==null&&$meter['pending']===0?round($dipSale-$sold,3):null;
-        $pct=$variation!==null&&abs($sold)>0.0001?round(100*$variation/abs($sold),2):null;
+        $dipSale=$open!==null&&$physical!==null?erp_calc_dip_sales((float)$open,$purchase,$net,$physical,$test):null;
+        $variation=$dipSale!==null&&$meter['pending']===0?erp_calc_stock_variance($dipSale,$sold):null;
+        $pct=$variation!==null?erp_calc_dip_variation_percent($variation,$sold):null;
         $fuelId=(int)$t['fuel_type_id'];
         $r=['id'=>$tid,'name'=>$t['tank_code'],'fuel_name'=>$t['fuel_name'],'fuel_type_id'=>$fuelId,
             'capacity'=>round($cap,3),'opening'=>$open===null?null:round((float)$open,3),'saved_opening'=>$todayOpen===null?null:(float)$todayOpen,

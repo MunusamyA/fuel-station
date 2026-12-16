@@ -49,8 +49,8 @@ $headScripts=['https://code.jquery.com/jquery-3.7.1.min.js','https://cdn.datatab
 </div>
 <div class="card mb-3"><div class="card-header"><h2>Previous Physical Stock Inspections</h2></div>
   <div class="card-body"><form id="inspectionHistoryForm"><div class="row row-cols-1 row-cols-md-3 g-3 align-items-end">
-    <div class="col"><label for="inspectionFrom" class="form-label">Start Date</label><input id="inspectionFrom" class="form-control" type="date" value="<?php echo web_h(date('Y-m-01')); ?>"></div>
-    <div class="col"><label for="inspectionTo" class="form-label">End Date</label><input id="inspectionTo" class="form-control" type="date" value="<?php echo web_h(date('Y-m-d')); ?>"></div>
+    <div class="col"><label for="inspectionFrom" class="form-label">Start Date</label><input id="inspectionFrom" class="form-control" type="date" data-working-date-default="month" value="<?php echo web_h(date('Y-m-01')); ?>"></div>
+    <div class="col"><label for="inspectionTo" class="form-label">End Date</label><input id="inspectionTo" class="form-control" type="date" data-working-date-default="day" value="<?php echo web_h(date('Y-m-d')); ?>"></div>
     <div class="col"><button class="btn btn-primary" type="submit"><i data-lucide="search"></i> Show Report</button></div>
   </div></form></div>
   <div class="table-scroll"><table id="inspectionHistory" class="display data-table" style="width:100%"><thead><tr>
@@ -138,13 +138,14 @@ document.addEventListener('DOMContentLoaded',function(){
    table.clear().rows.add(products).draw();
    if(table._appControls&&table._appControls.searchRow)table._appControls.searchRow.hidden=true;
    table.search(E('inspectionSearch').value).draw();
-   let canEdit=allowed.includes(3);
+   let canEdit=allowed.includes(3)&&AppRuntime.workingDate()===AppRuntime.actualToday();
    document.querySelectorAll('[data-count-ref]').forEach(el=>el.disabled=!canEdit);
    renderTotals();icons();
-   if(!canEdit)note('Your role has View access only. Stock settlement requires Update permission for this module.');
+   if(AppRuntime.workingDate()!==AppRuntime.actualToday()){canEdit=false;note('Historical working date: stock settlement is available only on Today. Historical reports remain available.');}
+   else if(!canEdit)note('Your role has View access only. Stock settlement requires Update permission for this module.');
  }
  $('#inspectionTable').on('draw.dt',()=>{
-   let canEdit=allowed.includes(3);
+   let canEdit=allowed.includes(3)&&AppRuntime.workingDate()===AppRuntime.actualToday();
    document.querySelectorAll('[data-count-ref]').forEach(el=>el.disabled=!canEdit);
    icons();
  });
@@ -176,7 +177,7 @@ document.addEventListener('DOMContentLoaded',function(){
      notes:E('inspectionNotes').value.trim(),request_token:currentToken,items};
  }
  E('inspectionSettle').addEventListener('click',()=>{
-   if(!allowed.includes(3)||!draft.size)return;
+   if(!allowed.includes(3)||!draft.size||AppRuntime.workingDate()!==AppRuntime.actualToday())return;
    currentToken=newToken();payload=buildPayload();
    let s=0,x=0;
    const changed=payload.items.map(v=>{let p=snapshot.get(v.ref),delta=Number(v.actual)-Number(v.expected);if(delta<0)s-=delta;else x+=delta;
@@ -186,7 +187,7 @@ document.addEventListener('DOMContentLoaded',function(){
    confirmModal.show();icons();
  });
  E('lubeInspectionConfirmSave').addEventListener('click',async()=>{
-   if(saving||!payload)return;
+   if(saving||!payload||AppRuntime.workingDate()!==AppRuntime.actualToday())return;
    saving=true;let btn=E('lubeInspectionConfirmSave');btn.disabled=true;
    try{
       let r=await App.api(API,{method:'POST',body:payload});

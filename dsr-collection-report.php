@@ -65,6 +65,6 @@ async function load(){
   const url=new URL(location.href);url.searchParams.set('date',date);history.replaceState(null,'',url.href);
  }catch(e){$('drStatus').textContent=e.message||'Unable to load report.';}finally{$('drShow').disabled=false;}
 }
-document.addEventListener('DOMContentLoaded',()=>{if(!App.requireAuth())return;const date=new URLSearchParams(location.search).get('date')||'';$('drDate').max=dateToday();$('drDate').value=date<=dateToday()?date:'';if(!$('drDate').value)$('drDate').value=dateToday();$('drForm').addEventListener('submit',e=>{e.preventDefault();if(e.currentTarget.reportValidity())load();});$('drPrint').addEventListener('click',()=>window.print());load();});
+document.addEventListener('DOMContentLoaded',()=>{if(!App.requireAuth())return;const date=new URLSearchParams(location.search).get('date')||'';$('drDate').max=dateToday();$('drDate').value=date<=dateToday()?date:'';if(!$('drDate').value)$('drDate').value=AppRuntime.workingDate();$('drForm').addEventListener('submit',e=>{e.preventDefault();if(e.currentTarget.reportValidity())load();});$('drPrint').addEventListener('click',()=>window.print());load();});
 })();
 </script><script src="assets/js/appearance.js"></script></body></html>

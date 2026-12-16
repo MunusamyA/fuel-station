@@ -251,7 +251,7 @@ $common='assets/img/common/';
  async function setup(){const r=await App.api(API+'?view=setup'),d=r.data||{};
   S.types=d.types||[];S.methods=d.methods||[];S.employees=d.employees||[];S.banks=d.banks||[];S.wallets=d.wallets||[];S.cards=d.cards||[];
   S.actions=(d.allowed_actions||[]).map(Number);S.revision=Number(d.revision||0);
-  dates(d.open_date);options();
+  dates(AppRuntime.workingDate());options();
  }
  function query(from,to,type='0',mode='0'){
   const u=new URLSearchParams({view:'report',from,to,income_type_id:type,payment_method_id:mode});return API+'?'+u.toString();
