@@ -141,7 +141,7 @@ function csc_require_working_date(array $shift,string $date): void {
 function csc_retime_allowed(PDO $db,int $id): void {
     $checks=[
       'meter events'=>'SELECT COUNT(*) FROM gun_readings gr JOIN gun_assignments ga ON ga.id=gr.assignment_id WHERE ga.employee_shift_id=?',
-      'credit issues'=>'SELECT COUNT(*) FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id WHERE ga.employee_shift_id=?',
+      // Credit slips follow the duty by assignment (working date + shift), so they no longer block retiming.
       'sales'=>'SELECT COUNT(*) FROM sales WHERE employee_shift_id=?',
       'lube sales'=>'SELECT COUNT(*) FROM lube_sales WHERE employee_shift_id=?',
       'collections'=>'SELECT COUNT(*) FROM collections WHERE employee_shift_id=?',
@@ -197,6 +197,13 @@ function csc_retime_duty(PDO $db,array $input,array $shift,int $branch,array $ac
     $dayId=csc_adjustment_day_id($db,$branch,$date);
     $q=$db->prepare('UPDATE employee_shifts SET operational_day_id=?,work_shift_id=?,started_at=? WHERE id=? AND status=1 AND ended_at IS NULL');$q->execute([$dayId,$work,$start,$id]);
     $q=$db->prepare('UPDATE gun_assignments SET started_at=? WHERE employee_shift_id=? AND status=1 AND ended_at IS NULL');$q->execute([$start,$id]);
+    // Credit slips and cash-given rows belong to the duty: move them to the corrected working day.
+    if($date!==$shift['business_date']){
+        $stamp=$date.' 23:59:59';
+        $q=$db->prepare('UPDATE indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id SET ii.operational_day_id=?,ii.issued_at=? WHERE ga.employee_shift_id=?');$q->execute([$dayId,$stamp,$id]);
+        $t=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='credit_cash_given'");
+        if((int)$t->fetchColumn()>0){$q=$db->prepare('UPDATE credit_cash_given SET operational_day_id=?,given_at=? WHERE employee_shift_id=?');$q->execute([$dayId,$stamp,$id]);}
+    }
     // Operational anchor only; preserve the original submission timestamp in metadata and audit.
     foreach($receiptCorrections as $fix){
         $rid=$fix['id'];$before=$fix['before'];$idx=$fix['index'];

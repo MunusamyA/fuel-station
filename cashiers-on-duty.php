@@ -133,7 +133,7 @@ $pageTitle='Cashiers On Duty';
      <button id="codOpeningButton" class="cod-tools-btn" type="button" disabled title="Change opening readings" aria-label="Change opening readings"><i data-lucide="settings-2"></i></button>
     </div>
     <div class="cod-table-wrap"><table class="cod-table cod-gun-table">
-     <thead><tr><th>Gun</th><th>Opening Reading</th></tr></thead>
+     <thead><tr><th><label class="cod-gun-select"><input type="checkbox" id="codSelectAll" title="Select all available guns"> Gun (select all)</label></th><th>Opening Reading</th></tr></thead>
      <tbody id="codGunRows"><tr><td colspan="2" class="cod-empty">Loading guns...</td></tr></tbody>
     </table></div>
    </div>
@@ -226,12 +226,14 @@ $pageTitle='Cashiers On Duty';
  function refreshAvailability(){renderEmployees(false);renderGuns();setBusy(state.busy);}
 
  function tankName(g){const t=state.tanks.find(x=>x.id===g.tank_id);return t?t.name:'Not mapped';}
+ function selectableGuns(){return [...document.querySelectorAll('.cod-gun-check')].filter(c=>!c.disabled&&!(c.title&&c.title!=='Select gun'));}
+ function syncSelectAll(){const all=el('codSelectAll');if(!all)return;const list=selectableGuns();all.checked=list.length>0&&list.every(c=>c.checked);}
  function renderGuns(){
    const body=el('codGunRows');body.replaceChildren();el('codGunCount').textContent=String(state.guns.filter(g=>!gunConflict(g)).length);
    if(!state.guns.length){const tr=node('tr'),td=node('td','cod-empty','No active fuel guns');td.colSpan=2;tr.append(td);body.append(tr);return;}
    for(const g of state.guns){
      const tr=node('tr'),gunCell=node('td'),label=node('label','cod-gun-select');
-     const check=node('input','cod-gun-check');check.type='checkbox';check.dataset.ref=g.ref;const own=ownGun(g,selectedEmployee()), occupied=(g.history||[]).find(overlap), conflict=gunConflict(g);check.checked=!!own;check.disabled=!!own;check.title=own?'Already assigned to selected cashier':conflict||'Select gun';check.addEventListener('change',()=>{if(conflict&&!own&&check.checked){check.checked=false;toast(conflict,'warning');}setBusy(state.busy);});
+     const check=node('input','cod-gun-check');check.type='checkbox';check.dataset.ref=g.ref;const own=ownGun(g,selectedEmployee()), occupied=(g.history||[]).find(overlap), conflict=gunConflict(g);check.checked=!!own;check.disabled=!!own;check.title=own?'Already assigned to selected cashier':conflict||'Select gun';check.addEventListener('change',()=>{if(conflict&&!own&&check.checked){check.checked=false;toast(conflict,'warning');}syncSelectAll();setBusy(state.busy);});
      const icon=node('img');icon.src='assets/img/shift/gun.webp';icon.alt='';icon.loading='lazy';
      label.append(check,icon,node('span','',g.name+' – '+g.fuel_name));gunCell.append(label);
      if(occupied||own){const h=own||occupied, line=node('div','cod-gun-meta');const active=state.duties.find(d=>Number(d.id)===Number(h.employee_shift_id));
@@ -244,6 +246,7 @@ $pageTitle='Cashiers On Duty';
      input.disabled=!!own||!!conflict;if(own||occupied)input.value=(own||occupied).opening_meter_value??'';else if(conflict)input.value='';
      readCell.append(input);tr.append(gunCell,readCell);body.append(tr);
    }
+   syncSelectAll();
  }
  function shortDate(raw){
    const str=String(raw||'');const m=str.match(/^(\d{4})-(\d\d)-(\d\d)/);
@@ -376,7 +379,7 @@ $pageTitle='Cashiers On Duty';
       if(!rows){const tr=node('tr'),td=node('td','text-center muted','No duty records for this date.');td.colSpan=7;tr.append(td);body.append(tr);}
    }catch(e){msg('codHistoryError',e.message||'Unable to load duty history.');}}
  document.addEventListener('DOMContentLoaded',()=>{
-   const events=[['codRefresh','click',load],['codGiveDuty','click',assign],['codOpeningButton','click',openOpening],
+   const events=[['codSelectAll','change',()=>{const all=el('codSelectAll'),list=selectableGuns();if(all.checked&&!list.length){all.checked=false;toast('No guns can be selected right now. Guns already on an open duty or already recorded for this working date and shift are not available.','warning');return;}list.forEach(c=>{c.checked=all.checked;});setBusy(state.busy);}],['codRefresh','click',load],['codGiveDuty','click',assign],['codOpeningButton','click',openOpening],
       ['codOpeningSave','click',saveOpening],['codImportOpen','click',showExcel],
       ['codExcelBack','click',backExcel],['codExcelDownload','click',downloadExcel],
       ['codExcelChoose','click',()=>el('codExcelFile').click()],['codExcelSave','click',saveExcel],
