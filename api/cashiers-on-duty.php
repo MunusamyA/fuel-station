@@ -110,12 +110,15 @@ function cod_avatar(mixed $json): ?string {
 function cod_existing_duty(array $employee,string $date,int $shiftId,string $start,string $end): ?int {
         $employeeShiftId=null;
         foreach($employee['history'] as $row){
+            // Matched by working date and shift only; clock times are not compared.
             $same=(string)$row['business_date']===$date && (int)$row['work_shift_id']===$shiftId;
-            if($same && (int)$row['status']===1 && $row['ended_at']===null && $row['started_at']===$start && $row['period_end']===$end){
+            $open=(int)$row['status']===1 && $row['ended_at']===null;
+            if($same && $open){
                 if($employeeShiftId!==null)cod_fail('Multiple active duties for '.$employee['name'].' on '.$date.'. Review Duty History.',409);
                 $employeeShiftId=(int)$row['id'];continue;
             }
-            if($same || duty_period_overlap($start,$end,$row['started_at'],$row['period_end']))cod_fail($employee['name'].': duty #'.$row['id'].' already exists for this shift or overlaps the requested period. Open the existing duty or review Duty History.',409);
+            if($open)cod_fail($employee['name'].': duty #'.$row['id'].' (working date '.$row['business_date'].') is still open. Close it in Cashier Shift Closing before giving a new duty.',409);
+            if($same)cod_fail($employee['name'].': duty #'.$row['id'].' for working date '.$date.' and this shift is already closed. Reopen it from Duty History if it needs changes.',409);
         }
     return $employeeShiftId;
 }
@@ -126,7 +129,7 @@ function cod_existing_gun(array $gun,?int $employeeShiftId,string $start,string 
                     if($own!==null || (int)$h['assignment_status']!==1 || $h['ended_at']!==null)cod_fail($gun['name'].': assignment in duty #'.$employeeShiftId.' is not a single active assignment. Review Duty History.',409);
                     $own=$h;continue;
                 }
-                if(duty_period_overlap($start,$end,$h['started_at'],$h['period_end']))cod_fail($gun['name'].' - '.$gun['fuel_name'].': already assigned to '.$h['cashier'].' (duty #'.$h['employee_shift_id'].', '.$h['started_at'].' to '.($h['period_end']??'unknown legacy closing').'). Select another gun or shift.',409);
+                if((int)$h['assignment_status']===1 && $h['ended_at']===null)cod_fail($gun['name'].' - '.$gun['fuel_name'].': still on open duty #'.$h['employee_shift_id'].' ('.$h['cashier'].', working date '.$h['business_date'].'). Close that duty in Cashier Shift Closing first.',409);
             }
     return $own;
 }
@@ -174,7 +177,7 @@ function cod_data(PDO $db,int $branch,int $company,bool $lock=false,?string $dat
       $rows=$history[$id]??[];$gun['history']=$rows;$gun['last_duty']=$rows?end($rows):null;
       $gun['active_assignment']=null;$gun['suggested_reading']=($gun['initial_date']===null||$gun['initial_date']<=$date)?$gun['initial_reading']:null;
       foreach($rows as $a){if($a['ended_at']===null)$gun['active_assignment']=['assignment_id'=>(int)$a['id'],'employee_shift_id'=>(int)$a['employee_shift_id']];
-        if($a['ended_at']!==null&&$a['ended_at']<=$date.' 00:00:00'&&$a['closing_meter_value']!==null)$gun['suggested_reading']=$a['closing_meter_value'];}
+        if($a['closing_meter_value']!==null&&(string)$a['business_date']<$date)$gun['suggested_reading']=$a['closing_meter_value'];}
     }unset($gun);
     $staffq=$db->prepare('SELECT es.id,es.employee_id,es.work_shift_id,es.status,es.started_at,es.ended_at,COALESCE(es.ended_at,'.duty_shift_end_sql('es').') AS period_end,od.business_date FROM employee_shifts es JOIN operational_days od ON od.id=es.operational_day_id WHERE od.branch_id=? AND es.status<>3 ORDER BY es.started_at,es.id');
     $staffq->execute([$branch]);$staffHistory=[];
@@ -325,7 +328,7 @@ try {
         $shift=array_column($snapshot['shifts'],null,'id')[$shiftId];
         // The selected Working Date and configured shift are authoritative.
         // Manual historical time changes belong to the authorized correction workflow.
-        $start=duty_stamp($date,$shift['start_time']);
+        $start=$date.' '.(strlen($shift['start_time'])===5?$shift['start_time'].':00':$shift['start_time']);
         $defaultEnd=duty_period_default($date,$shift['start_time'],$shift['end_time']);
         $end=duty_period_end($date,$start,substr($defaultEnd,0,10),substr($defaultEnd,11,8));
         $lockDays=$db->prepare('SELECT business_date FROM operational_days WHERE branch_id=? AND business_date BETWEEN ? AND ? AND status<>1 LIMIT 1 FOR UPDATE');
@@ -348,17 +351,18 @@ try {
             $map=$db->prepare('SELECT m.id,t.id AS valid_tank_id FROM fuel_gun_tank_mapping m JOIN fuel_guns g ON g.id=m.gun_id AND g.branch_id=? AND g.status=1 LEFT JOIN fuel_tanks t ON t.id=m.tank_id AND t.branch_id=g.branch_id AND t.fuel_type_id=g.fuel_type_id AND t.status=1 WHERE m.gun_id=? AND m.ended_at IS NULL');
             $map->execute([$branch,$id]);$currentMaps=$map->fetchAll(PDO::FETCH_ASSOC);
             if(count($currentMaps)!==1 || $currentMaps[0]['valid_tank_id']===null)cod_fail($gun['name'].' must have exactly one active tank mapping with matching fuel type in this branch. Configure Tank to Guns Mapping first.',409);
-            // Check the actual requested interval, not order of submission.
+            // Order this gun's duties by working date and shift (started_at holds date + shift start).
             $previous=null;$next=null;
             foreach($gun['history'] as $h){
-                if(duty_period_overlap($start,$end,$h['started_at'],$h['period_end']))cod_fail($gun['name'].' - '.$gun['fuel_name'].': requested '.$start.' to '.$end.' overlaps '.$h['cashier'].' (duty #'.$h['employee_shift_id'].', '.$h['started_at'].' to '.($h['period_end']??'unknown legacy closing').'). Correct the conflicting duty or actual times.',409);
-                if($h['period_end']!==null && $h['period_end']<=$start && ($previous===null||$h['period_end']>$previous['period_end']))$previous=$h;
-                if($h['started_at']>=$end && ($next===null||$h['started_at']<$next['started_at']))$next=$h;
+                if($h['started_at']===$start)cod_fail($gun['name'].' - '.$gun['fuel_name'].': already used in duty #'.$h['employee_shift_id'].' ('.$h['cashier'].') for working date '.$date.' and this shift.',409);
+                if($h['started_at']<$start && ($previous===null||$h['started_at']>=$previous['started_at']))$previous=$h;
+                if($h['started_at']>$start && ($next===null||$h['started_at']<$next['started_at']))$next=$h;
             }
             $baseline=$previous['closing_meter_value']??$previous['opening_meter_value']??(($gun['initial_date']===null||$gun['initial_date']<=$date)?$gun['initial_reading']:null);
             try{$reading=cod_reading($item['opening']??null);}catch(RuntimeException $e){cod_fail($gun['name'].': '.$e->getMessage(),422);}
-            if($baseline!==null && duty_meter_compare($reading,(string)$baseline)<0)cod_fail($gun['name'].' opening '.$reading.' is below previous meter '.$baseline.' at '.$start.'.',422);
-            if($previous && $previous['ended_at']===$start && $previous['closing_meter_value']!==null && duty_meter_compare($reading,(string)$previous['closing_meter_value'])!==0)cod_fail($gun['name'].': opening '.$reading.' must equal adjacent duty #'.$previous['employee_shift_id'].' closing '.$previous['closing_meter_value'].'.',409);
+            if($previous && $previous['closing_meter_value']!==null){
+                if(duty_meter_compare($reading,(string)$previous['closing_meter_value'])!==0)cod_fail($gun['name'].': opening '.$reading.' must equal the last closing reading '.$previous['closing_meter_value'].' (duty #'.$previous['employee_shift_id'].', working date '.$previous['business_date'].').',409);
+            }elseif($baseline!==null && duty_meter_compare($reading,(string)$baseline)<0)cod_fail($gun['name'].' opening '.$reading.' is below previous meter '.$baseline.'.',422);
             if($next && $next['opening_meter_value']!==null && duty_meter_compare($reading,(string)$next['opening_meter_value'])>0)cod_fail($gun['name'].': opening '.$reading.' exceeds next duty #'.$next['employee_shift_id'].' opening '.$next['opening_meter_value'].' ('.$next['started_at'].').',409);
             $selected[$id]=$reading;
         }

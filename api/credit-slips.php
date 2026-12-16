@@ -237,12 +237,13 @@ function cs_post(PDO $db,array $access): never {
             $group=(int)$who['id'];
             $assignmentQ->execute([$r['assignment'],$duty?(int)$duty['id']:$dayId,$branch]);$assignment=$assignmentQ->fetch(PDO::FETCH_ASSOC);
             if(!$assignment || (int)$assignment['fuel_type_id']!==$r['fuel'])cs_fail('Row '.$n.': choose an active on-duty gun for the selected fuel.');
-            if($assignment['shift_end_at']===null)cs_fail('Row '.$n.': '.$assignment['gun_code'].' duty #'.$assignment['employee_shift_id'].' has invalid shift timing. Correct its working date and shift before posting.',409);
-            $at=min(cs_business_stamp($date),$assignment['shift_end_at']);
+            // A slip belongs to the duty through its gun assignment and working date; the clock time is
+            // not checked against the shift. It is stamped at the duty start on its working date.
+            if($date<substr((string)$assignment['shift_started'],0,10))cs_fail('Row '.$n.': slip date '.$date.' is before the working date of duty #'.$assignment['employee_shift_id'].'.',409);
             $from=max($date.' 00:00:00',$assignment['started_at'],$assignment['shift_started']);
-            if($from>$at || substr($at,0,10)!==$date || ($assignment['shift_end_at']!==null && $from>=$assignment['shift_end_at']))cs_fail('Row '.$n.': '.$assignment['gun_code'].' has no operating interval on '.$date.'. Review the duty period.',409);
-            if($assignment['started_at']>$at || $assignment['shift_started']>$at)cs_fail('Row '.$n.': selected duty has not started yet.');
-            if(!$duty && ($date!==cs_today() || $assignment['shift_end_at']!==null)){
+            // Rate window only (not a validation): the rest of this working date, or until the shift end.
+            $at=max($from,$assignment['shift_end_at']!==null&&substr((string)$assignment['shift_end_at'],0,10)===$date?min($date.' 23:59:59',(string)$assignment['shift_end_at']):$date.' 23:59:59');
+            if(!$duty){
                 // Without the actual slip time, multiple rates in the duty/day cannot be safely resolved.
                 $from=max($date.' 00:00:00',(string)$assignment['started_at'],(string)$assignment['shift_started']);
                 $rateCheck=$db->prepare('SELECT COUNT(DISTINCT rate) FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at<=? AND (effective_at>=? OR id=(SELECT id FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at<? ORDER BY effective_at DESC,id DESC LIMIT 1))');
@@ -272,7 +273,7 @@ function cs_post(PDO $db,array $access): never {
             $limit=(int)round((float)$who['credit_limit']*100);
             if($limit>0 && $balance[$group]>$limit)cs_fail('Row '.$n.': '.$who['name'].' would exceed the credit limit.',409);
             $validated[]=$r+['issue'=>$issue,'group'=>$group,'rate'=>cs_fmt($mills,3),'amount'=>cs_fmt($cents,2),
-                'employee'=>(int)$assignment['employee_id'],'shift_id'=>(int)$assignment['employee_shift_id'],'business_stamp'=>$assignment['shift_end_at']!==null?$from:$at];
+                'employee'=>(int)$assignment['employee_id'],'shift_id'=>(int)$assignment['employee_shift_id'],'business_stamp'=>$from];
         }
         $insert=$db->prepare('INSERT INTO indent_issues (operational_day_id,indent_customer_id,assignment_id,issue_no,quantity,rate,issued_at,status,vehicle_no,driver_name,notes,is_personal) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)');
         $cashInsert=$db->prepare('INSERT INTO collections (branch_id,operational_day_id,indent_group_id,received_by,receipt_no,amount,received_at,status,indent_issue_id'.($duty?',employee_shift_id':'').') VALUES (?,?,?,?,?,?,?,1,?'.($duty?',?':'').')');
