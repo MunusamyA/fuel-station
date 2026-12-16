@@ -102,19 +102,7 @@ function csc_active(array $s): void {
  * after identity/date correction, so it cannot retain readings from another time.
  */
 function csc_require_unposted_duty(PDO $db,int $id): void {
-    $checks=[
-      'SELECT COUNT(*) FROM gun_readings gr JOIN gun_assignments ga ON ga.id=gr.assignment_id WHERE ga.employee_shift_id=?',
-      'SELECT COUNT(*) FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id WHERE ga.employee_shift_id=?',
-      'SELECT COUNT(*) FROM sales WHERE employee_shift_id=?',
-      'SELECT COUNT(*) FROM lube_sales WHERE employee_shift_id=?',
-      'SELECT COUNT(*) FROM collections WHERE employee_shift_id=?',
-      'SELECT COUNT(*) FROM expenses WHERE employee_shift_id=?',
-      'SELECT COUNT(*) FROM employee_cash_entries WHERE employee_shift_id=?'
-    ];
-    foreach($checks as $sql){
-        $q=$db->prepare($sql);$q->execute([$id]);
-        if((int)$q->fetchColumn()>0)csc_bad('Cashier or duty-date cannot be changed after meter events or financial entries. The work shift can still be corrected.',409);
-    }
+    // Entries no longer block a cashier/date change: they are moved with the duty (csc_move_duty_entries).
     $q=$db->prepare('SELECT COUNT(*) FROM gun_assignments WHERE employee_shift_id=? AND (status<>1 OR ended_at IS NOT NULL OR closing_meter_value IS NOT NULL)');
     $q->execute([$id]);
     if((int)$q->fetchColumn()>0)csc_bad('Cannot transfer duty after a gun has been handed over.',409);
@@ -139,18 +127,35 @@ function csc_require_working_date(array $shift,string $date): void {
 }
 /** Restricted retiming: preserve actual cash receipts, refuse all other posted dependencies. */
 function csc_retime_allowed(PDO $db,int $id): void {
-    $checks=[
-      'meter events'=>'SELECT COUNT(*) FROM gun_readings gr JOIN gun_assignments ga ON ga.id=gr.assignment_id WHERE ga.employee_shift_id=?',
-      // Credit slips follow the duty by assignment (working date + shift), so they no longer block retiming.
-      'sales'=>'SELECT COUNT(*) FROM sales WHERE employee_shift_id=?',
-      'lube sales'=>'SELECT COUNT(*) FROM lube_sales WHERE employee_shift_id=?',
-      'collections'=>'SELECT COUNT(*) FROM collections WHERE employee_shift_id=?',
-      'expenses'=>'SELECT COUNT(*) FROM expenses WHERE employee_shift_id=?',
-      'non-handover cash entries'=>'SELECT COUNT(*) FROM employee_cash_entries WHERE employee_shift_id=? AND entry_type<>2',
-      'handed-over guns'=>'SELECT COUNT(*) FROM gun_assignments WHERE employee_shift_id=? AND (status<>1 OR ended_at IS NOT NULL OR closing_meter_value IS NOT NULL)'];
-    foreach($checks as $label=>$sql){$q=$db->prepare($sql);$q->execute([$id]);if((int)$q->fetchColumn()>0)csc_bad('Duty #'.$id.' has '.$label.'. Retiming requires manual reconciliation; no records changed.',409);}
+    // Meter events, credit slips, sales, lube sales, collections, expenses and cash entries follow the duty
+    // (see csc_move_duty_entries), so they no longer block a date/shift correction.
+    $q=$db->prepare('SELECT COUNT(*) FROM gun_assignments WHERE employee_shift_id=? AND (status<>1 OR ended_at IS NOT NULL OR closing_meter_value IS NOT NULL)');$q->execute([$id]);
+    if((int)$q->fetchColumn()>0)csc_bad('Duty #'.$id.' has handed-over guns. Reopen it before correcting.',409);
     $saved=csc_saved($db,$id);if(!empty($saved['tender_details']))csc_bad('Duty #'.$id.' has linked tender details. Reconcile them before retiming.',409);
     foreach($saved['adjustments'] as $a)if(($a['adjustment_kind']??'')!=='cash_handover')csc_bad('Duty #'.$id.' has non-handover adjustments. Manual reconciliation required.',409);
+}
+/** Move every entry of a duty to a corrected working day and/or cashier. $deltaDays shifts timestamps by whole days. */
+function csc_move_duty_entries(PDO $db,int $id,int $dayId,int $deltaDays,?int $newEmployee=null): array {
+    $n=[];
+    $run=function(string $label,string $sql,array $args) use($db,&$n){$q=$db->prepare($sql);$q->execute($args);$n[$label]=$q->rowCount();};
+    $has=function(string $table) use($db):bool{$t=$db->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');$t->execute([$table]);return (int)$t->fetchColumn()>0;};
+    if($deltaDays!==0){
+        $run('gun_readings','UPDATE gun_readings gr JOIN gun_assignments ga ON ga.id=gr.assignment_id SET gr.read_at=DATE_ADD(gr.read_at,INTERVAL ? DAY) WHERE ga.employee_shift_id=?',[$deltaDays,$id]);
+        $run('credit_slips','UPDATE indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id SET ii.operational_day_id=?,ii.issued_at=DATE_ADD(ii.issued_at,INTERVAL ? DAY) WHERE ga.employee_shift_id=?',[$dayId,$deltaDays,$id]);
+        if($has('credit_cash_given'))$run('credit_cash_given','UPDATE credit_cash_given SET operational_day_id=?,given_at=DATE_ADD(given_at,INTERVAL ? DAY) WHERE employee_shift_id=?',[$dayId,$deltaDays,$id]);
+        $run('billing_sales','UPDATE sales SET operational_day_id=?,issued_at=DATE_ADD(issued_at,INTERVAL ? DAY) WHERE employee_shift_id=?',[$dayId,$deltaDays,$id]);
+        $run('lube_sales','UPDATE lube_sales SET sale_date=DATE_ADD(sale_date,INTERVAL ? DAY) WHERE employee_shift_id=?',[$deltaDays,$id]);
+        $run('lube_movements','UPDATE lube_movements SET operational_day_id=?,occurred_at=DATE_ADD(occurred_at,INTERVAL ? DAY) WHERE employee_shift_id=?',[$dayId,$deltaDays,$id]);
+        $run('collections','UPDATE collections SET operational_day_id=?,received_at=DATE_ADD(received_at,INTERVAL ? DAY) WHERE employee_shift_id=?',[$dayId,$deltaDays,$id]);
+        $run('expenses','UPDATE expenses SET operational_day_id=?,expense_date=DATE_ADD(expense_date,INTERVAL ? DAY) WHERE employee_shift_id=?',[$dayId,$deltaDays,$id]);
+        // Handover receipts are re-dated only after explicit review in the retime flow.
+        $run('cash_entries','UPDATE employee_cash_entries SET recorded_at=DATE_ADD(recorded_at,INTERVAL ? DAY) WHERE employee_shift_id=? AND entry_type<>2',[$deltaDays,$id]);
+    }
+    if($newEmployee!==null){
+        $run('collections_cashier','UPDATE collections SET received_by=? WHERE employee_shift_id=?',[$newEmployee,$id]);
+        $run('expenses_cashier','UPDATE expenses SET employee_id=? WHERE employee_shift_id=?',[$newEmployee,$id]);
+    }
+    return array_filter($n);
 }
 function csc_retime_duty(PDO $db,array $input,array $shift,int $branch,array $access,int $company): array {
     $id=(int)$shift['id'];$currentClosing=csc_closing_row($db,$id,true);if($currentClosing&&(int)$currentClosing['status']!==1)csc_bad('Duty #'.$id.' is still finalized. Reopen it before correcting dates.',409);csc_retime_allowed($db,$id);
@@ -197,13 +202,7 @@ function csc_retime_duty(PDO $db,array $input,array $shift,int $branch,array $ac
     $dayId=csc_adjustment_day_id($db,$branch,$date);
     $q=$db->prepare('UPDATE employee_shifts SET operational_day_id=?,work_shift_id=?,started_at=? WHERE id=? AND status=1 AND ended_at IS NULL');$q->execute([$dayId,$work,$start,$id]);
     $q=$db->prepare('UPDATE gun_assignments SET started_at=? WHERE employee_shift_id=? AND status=1 AND ended_at IS NULL');$q->execute([$start,$id]);
-    // Credit slips and cash-given rows belong to the duty: move them to the corrected working day.
-    if($date!==$shift['business_date']){
-        $stamp=$date.' 23:59:59';
-        $q=$db->prepare('UPDATE indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id SET ii.operational_day_id=?,ii.issued_at=? WHERE ga.employee_shift_id=?');$q->execute([$dayId,$stamp,$id]);
-        $t=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='credit_cash_given'");
-        if((int)$t->fetchColumn()>0){$q=$db->prepare('UPDATE credit_cash_given SET operational_day_id=?,given_at=? WHERE employee_shift_id=?');$q->execute([$dayId,$stamp,$id]);}
-    }
+    $moved=csc_move_duty_entries($db,$id,$dayId,(int)(new DateTimeImmutable((string)$shift['business_date']))->diff(new DateTimeImmutable($date))->format('%r%a'));
     // Operational anchor only; preserve the original submission timestamp in metadata and audit.
     foreach($receiptCorrections as $fix){
         $rid=$fix['id'];$before=$fix['before'];$idx=$fix['index'];
@@ -216,7 +215,7 @@ function csc_retime_duty(PDO $db,array $input,array $shift,int $branch,array $ac
     $saved['closing_date']=substr($end,0,10);$saved['closing_time']=substr($end,11,8);csc_store_draft($db,$id,$saved,(int)$access['user']['id']);
     // A date/financial correction must never commit without an audit record.
     $audit=$db->prepare('INSERT INTO audit_logs(company_id,branch_id,user_id,menu_id,action_id,record_id,old_data,new_data,ip_address) VALUES(?,?,?,?,?,?,?,?,?)');
-    $audit->execute([$company,$branch,(int)$access['user']['id'],(int)$access['menu']['id'],ACTION_UPDATE,$id,json_encode(['shift'=>$shift,'receipts'=>array_map(static fn($r)=>['receipt'=>$r['before'],'metadata'=>$r['old_metadata']],$receiptCorrections)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),json_encode(['operation'=>'retime_duty','shift_id'=>$id,'after'=>['business_date'=>$date,'started_at'=>$start,'shift_end_at'=>$end,'work_shift_id'=>$work],'reason'=>$reason,'entered_at'=>duty_now(),'receipts_preserved'=>true,'confirmed_receipt_date_corrections'=>array_map(static fn($r)=>['id'=>$r['id'],'new_recorded_at'=>$r['new_recorded_at'],'new_transaction_date'=>$r['new_transaction_date']],$receiptCorrections)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),request_ip()]);
+    $audit->execute([$company,$branch,(int)$access['user']['id'],(int)$access['menu']['id'],ACTION_UPDATE,$id,json_encode(['shift'=>$shift,'receipts'=>array_map(static fn($r)=>['receipt'=>$r['before'],'metadata'=>$r['old_metadata']],$receiptCorrections)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),json_encode(['operation'=>'retime_duty','shift_id'=>$id,'after'=>['business_date'=>$date,'started_at'=>$start,'shift_end_at'=>$end,'work_shift_id'=>$work],'reason'=>$reason,'entered_at'=>duty_now(),'receipts_preserved'=>true,'entries_moved'=>$moved,'confirmed_receipt_date_corrections'=>array_map(static fn($r)=>['id'=>$r['id'],'new_recorded_at'=>$r['new_recorded_at'],'new_transaction_date'=>$r['new_transaction_date']],$receiptCorrections)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),request_ip()]);
     return ['unchanged'=>false,'new_working_date'=>$date];
 }
 function csc_change_duty_details(PDO $db,array $input,array $shift,int $branch,array $access,int $company): array {
@@ -310,13 +309,14 @@ function csc_change_duty_details(PDO $db,array $input,array $shift,int $branch,a
         $q=$db->prepare('UPDATE gun_assignments SET started_at=DATE_ADD(started_at,INTERVAL ? DAY) WHERE employee_shift_id=? AND status=1 AND ended_at IS NULL');
         $q->execute([$delta,$id]);
     }
+    $moved=csc_move_duty_entries($db,$id,$dayId,$changeDate?$delta:0,$changeEmployee?(int)$employee:null);
     if($resetDraft){
         $q=$db->prepare('DELETE FROM cashier_shift_closings WHERE shift_id=? AND status=1');
         $q->execute([$id]);
     }
     csc_audit($access,$branch,$company,ACTION_UPDATE,[
         'operation'=>'edit_active_duty_details','shift_id'=>$id,'before'=>$before,'after'=>$after,
-        'draft_cleared'=>$resetDraft,'reason'=>$reason]);
+        'draft_cleared'=>$resetDraft,'entries_moved'=>$moved,'reason'=>$reason]);
     return ['unchanged'=>false,'before'=>$before,'after'=>$after,'draft_cleared'=>$resetDraft];
 }
 /** Maintain compatibility with the previous per-field edit action. */
