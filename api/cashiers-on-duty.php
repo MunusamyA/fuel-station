@@ -118,7 +118,7 @@ function cod_existing_duty(array $employee,string $date,int $shiftId,string $sta
                 $employeeShiftId=(int)$row['id'];continue;
             }
             if($open)cod_fail($employee['name'].': duty #'.$row['id'].' (working date '.$row['business_date'].') is still open. Close it in Cashier Shift Closing before giving a new duty.',409);
-            if($same)cod_fail($employee['name'].': duty #'.$row['id'].' for working date '.$date.' and this shift is already closed. Reopen it from Duty History if it needs changes.',409);
+            // A closed duty on the same working date and shift does not block a new duty for the same cashier.
         }
     return $employeeShiftId;
 }
@@ -354,8 +354,10 @@ try {
             // Order this gun's duties by working date and shift (started_at holds date + shift start).
             $previous=null;$next=null;
             foreach($gun['history'] as $h){
-                if($h['started_at']===$start)cod_fail($gun['name'].' - '.$gun['fuel_name'].': already used in duty #'.$h['employee_shift_id'].' ('.$h['cashier'].') for working date '.$date.' and this shift.',409);
-                if($h['started_at']<$start && ($previous===null||$h['started_at']>=$previous['started_at']))$previous=$h;
+                $hOpen=(int)($h['assignment_status']??$h['status']??0)===1&&($h['ended_at']??null)===null;
+                if($hOpen&&$h['started_at']===$start)cod_fail($gun['name'].' - '.$gun['fuel_name'].': still on open duty #'.$h['employee_shift_id'].' ('.$h['cashier'].') for working date '.$date.' and this shift.',409);
+                // A closed duty in the same working date and shift is the previous duty: opening must equal its closing.
+                if(!$hOpen&&$h['started_at']<=$start && ($previous===null||$h['started_at']>$previous['started_at']||($h['started_at']===$previous['started_at']&&(int)$h['employee_shift_id']>(int)$previous['employee_shift_id'])))$previous=$h;
                 if($h['started_at']>$start && ($next===null||$h['started_at']<$next['started_at']))$next=$h;
             }
             $baseline=$previous['closing_meter_value']??$previous['opening_meter_value']??(($gun['initial_date']===null||$gun['initial_date']<=$date)?$gun['initial_reading']:null);

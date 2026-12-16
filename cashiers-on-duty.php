@@ -207,22 +207,22 @@ $pageTitle='Cashiers On Duty';
  // Duties are matched by working date and shift, not clock time. A row blocks only when it is still open
  // or it already uses the same working date and shift.
  function isOpen(h){return Number(h.assignment_status??h.status)===1&&h.ended_at==null;}
- function overlap(h){return isOpen(h)||h.started_at===requestedStart();}
+ function overlap(h){return isOpen(h);}
  function selectedEmployee(){const ref=document.querySelector('input[name="codCashier"]:checked')?.value;return state.employees.find(p=>p.ref===ref);}
  function dutyLink(d,label){const link=node('a','btn btn-link p-0 small',label);link.href='cashier-shift-closing.php?shift_ref='+encodeURIComponent(d.ref);return link;}
  function matchingDuty(p){if(!p)return null;return state.duties.find(d=>Number(d.employee_id)===Number(p.id)&&String(d.business_date)===state.dutyDate&&Number(d.work_shift_id)===Number(el('codShift').value))||null;}
  function ownGun(g,p){const d=matchingDuty(p);return d?(g.history||[]).find(h=>Number(h.employee_shift_id)===Number(d.id)&&Number(h.assignment_status)===1&&h.ended_at==null)||null:null;}
  function gunConflict(g){if(!validWindow())return 'Select a valid work shift. Check its start/end times in Work Shift settings.';
-   const d=(g.history||[]).find(overlap);if(d)return isOpen(d)?g.name+' - '+g.fuel_name+': still on open duty #'+d.employee_shift_id+' ('+d.cashier+', working date '+d.business_date+'). Close that duty in Cashier Shift Closing first.':g.name+' - '+g.fuel_name+': already used in closed duty #'+d.employee_shift_id+' ('+d.cashier+') for this working date and shift.';
+   const d=(g.history||[]).find(overlap);if(d)return isOpen(d)?g.name+' - '+g.fuel_name+': still on open duty #'+d.employee_shift_id+' ('+d.cashier+', working date '+d.business_date+'). Close that duty in Cashier Shift Closing first.':g.name+' - '+g.fuel_name+': unavailable.';
    if(!g.tank_id)return g.name+' has no tank mapping. Configure Tank to Guns Mapping.';return '';}
  function staffConflict(p){if(!validWindow())return '';const shift=Number(el('codShift').value);const rows=p.history||[];const current=matchingDuty(p);
    const h=rows.find(h=>{const same=String(h.business_date)===state.dutyDate&&Number(h.work_shift_id)===shift;
      if(current&&Number(h.id)===Number(current.id)&&isOpen(h))return false;
-     return same||isOpen(h);});
+     return isOpen(h);});
    if(!h)return '';
    if(isOpen(h))return p.name+': duty #'+h.id+' (working date '+h.business_date+') is still open. Close it in Cashier Shift Closing before giving a new duty.';
-   return p.name+': duty #'+h.id+' for this working date and shift is already closed. Reopen it from Duty History if it needs changes.';}
- function suggestedOpening(g){const prev=(g.history||[]).filter(h=>h.started_at<requestedStart()).sort((a,b)=>b.started_at.localeCompare(a.started_at))[0];if(prev)return prev.closing_meter_value??'';return !g.initial_date||g.initial_date<=state.dutyDate?g.initial_reading??'':'';}
+   return '';}
+ function suggestedOpening(g){const prev=(g.history||[]).filter(h=>!isOpen(h)&&h.started_at<=requestedStart()).sort((a,b)=>b.started_at.localeCompare(a.started_at)||Number(b.employee_shift_id)-Number(a.employee_shift_id))[0];if(prev)return prev.closing_meter_value??'';return !g.initial_date||g.initial_date<=state.dutyDate?g.initial_reading??'':'';}
  function refreshAvailability(){renderEmployees(false);renderGuns();setBusy(state.busy);}
 
  function tankName(g){const t=state.tanks.find(x=>x.id===g.tank_id);return t?t.name:'Not mapped';}
