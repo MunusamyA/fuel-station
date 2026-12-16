@@ -231,7 +231,7 @@ $pageTitle='Cashiers On Duty';
    if(!state.guns.length){const tr=node('tr'),td=node('td','cod-empty','No active fuel guns');td.colSpan=2;tr.append(td);body.append(tr);return;}
    for(const g of state.guns){
      const tr=node('tr'),gunCell=node('td'),label=node('label','cod-gun-select');
-     const check=node('input','cod-gun-check');check.type='checkbox';check.dataset.ref=g.ref;const own=ownGun(g,selectedEmployee()), occupied=(g.history||[]).find(overlap), conflict=gunConflict(g);check.checked=!!own;check.disabled=!!own||!!conflict;check.title=own?'Already assigned to selected cashier':conflict||'Select gun';check.addEventListener('change',()=>setBusy(state.busy));
+     const check=node('input','cod-gun-check');check.type='checkbox';check.dataset.ref=g.ref;const own=ownGun(g,selectedEmployee()), occupied=(g.history||[]).find(overlap), conflict=gunConflict(g);check.checked=!!own;check.disabled=!!own;check.title=own?'Already assigned to selected cashier':conflict||'Select gun';check.addEventListener('change',()=>{if(conflict&&!own&&check.checked){check.checked=false;toast(conflict,'warning');}setBusy(state.busy);});
      const icon=node('img');icon.src='assets/img/shift/gun.webp';icon.alt='';icon.loading='lazy';
      label.append(check,icon,node('span','',g.name+' – '+g.fuel_name));gunCell.append(label);
      if(occupied||own){const h=own||occupied, line=node('div','cod-gun-meta');const active=state.duties.find(d=>Number(d.id)===Number(h.employee_shift_id));

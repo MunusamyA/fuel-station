@@ -783,6 +783,9 @@ try{
         $identityEditable=$mayEdit;
         if($mayEdit){try{csc_require_unposted_duty($db,$id);}catch(RuntimeException $e){$identityEditable=false;}}
         $detail['identity_editable']=$identityEditable;
+        // A finalized duty can be edited by reopening it for correction (same audited workflow as Duty History).
+        $closedRow=csc_closing_row($db,$id,false);
+        $detail['reopen_revision']=((int)$shift['status']===2&&$shift['ended_at']&&$closedRow&&(int)$closedRow['status']===2)?hash('sha256',(string)$closedRow['closing_json'].'|'.$closedRow['closed_at']):null;
         $detail['retime_editable']=false;if($mayEdit){try{csc_retime_allowed($db,$id);$detail['retime_editable']=true;}catch(RuntimeException $e){$detail['retime_reason']=$e->getMessage();}}
         $formMenu=$db->prepare('SELECT * FROM menus WHERE menu_path=? AND status=1 LIMIT 1');$formMenu->execute(['employee-form.php']);$formRow=$formMenu->fetch(PDO::FETCH_ASSOC);
         $detail['can_edit_mobile']=$formRow && in_array(ACTION_UPDATE,effective_actions_for_menu($access['user'],$formRow),true);
