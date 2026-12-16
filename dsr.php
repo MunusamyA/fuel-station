@@ -694,8 +694,8 @@ $pageTitle='Daily Summary Report';
    const safe=(value)=>html(String(value??'—'));
    const tbody=detailed
      ? items.map(g=>'<tr>'+[
-         safe(g.gun),safe(g.fuel),safe(g.opening===null?'—':n(g.opening,3)),
-         safe(g.closing===null?'—':n(g.closing,3)),safe(g.testing===null?'—':n(g.testing,3)),
+         safe(g.gun),safe(g.fuel),safe(g.opening===null?'—':Number(g.opening).toFixed(3)),
+         safe(g.closing===null?'—':Number(g.closing).toFixed(3)),safe(g.testing===null?'—':n(g.testing,3)),
          safe(g.price===null?'—':money(g.price)),safe(g.litres===null?'Pending':n(g.litres,3)),
          safe(g.amount===null?'Pending':money(g.amount))
        ].map(s=>'<td>'+s+'</td>').join('')+'</tr>').join('')

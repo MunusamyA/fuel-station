@@ -254,6 +254,7 @@ let selectedDate=initDate,viewMonth=initDate.slice(0,7),lastData=null,lastDetail
 const fmtDate=s=>{const a=String(s||'').split('-');if(a.length!==3)return '—';const d=new Date(Date.UTC(Number(a[0]),Number(a[1])-1,Number(a[2])));return new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(d);};
 const fmtTime=s=>{if(!s)return '—';const time=String(s).split(' ')[1];if(!time)return '—';const m=/^(\d{2}):(\d{2})/.exec(time);if(!m)return time;let h=Number(m[1]);return (h%12||12)+':'+m[2]+' '+(h>=12?'PM':'AM');};
 const fmtQty=n=>n===null||n===undefined?'—':Number(n).toLocaleString('en-IN',{minimumFractionDigits:3,maximumFractionDigits:3});
+const fmtMeter=n=>n===null||n===undefined?'—':Number(n).toFixed(3);
 const fmtMoney=n=>n===null||n===undefined?'—':'₹ '+Number(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const make=(tag,cls,text)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(text!==undefined)x.textContent=String(text);return x;};
 const icon=(name)=>{const x=make('i');x.setAttribute('data-lucide',name);return x;};
@@ -336,7 +337,7 @@ const gunColumns=['Gun','Fuel','Opening','Closing','Testing','Sales Qty (L)','Sa
 const creditColumns=['Slip No','Credit Customer Name','Qty (L)','Rate','Amount'];
 function gunReportRows(d){
  const guns=d.guns||[];
- const rows=guns.map(g=>[g.name,g.fuel,fmtQty(g.opening),fmtQty(g.closing),fmtQty(g.testing),fmtQty(g.sales_qty),fmtMoney(g.sales_amount)]);
+ const rows=guns.map(g=>[g.name,g.fuel,fmtMeter(g.opening),fmtMeter(g.closing),fmtQty(g.testing),fmtQty(g.sales_qty),fmtMoney(g.sales_amount)]);
  if(guns.length&&guns.every(g=>g.sales_qty!=null&&g.sales_amount!=null)&&d.fuel_sales_qty!=null&&d.fuel_sales_amount!=null){rows.push(['Total Fuel Sales','','','','',fmtQty(d.fuel_sales_qty),fmtMoney(d.fuel_sales_amount)]);}
  return rows;
 }

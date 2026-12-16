@@ -525,7 +525,7 @@ function csc_finances(PDO $db,array $shift,array $guns): array {
     $q=$db->prepare('SELECT COALESCE(SUM(ROUND(ii.quantity*ii.rate,2)),0) AS value,COALESCE(SUM(ii.quantity),0) AS qty FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id WHERE ga.employee_shift_id=? AND ii.status=1');
     $q->execute([$id]);$credit=$q->fetch(PDO::FETCH_ASSOC);
     $cashReady=credit_cash_given_ready($db);
-    $q=$db->prepare('SELECT ii.id,ii.issue_no,ii.quantity,ii.rate,ROUND(ii.quantity*ii.rate,2) AS amount,ii.issued_at,g.gun_code,ig.name AS customer_name,ic.name AS beneficiary_name,ft.name AS product,ii.vehicle_no,ii.driver_name,'.($cashReady?'COALESCE((SELECT SUM(cg.amount) FROM credit_cash_given cg WHERE cg.indent_issue_id=ii.id AND cg.status=1),0)':'0').' AS cash_given FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id JOIN fuel_guns g ON g.id=ga.gun_id JOIN fuel_types ft ON ft.id=g.fuel_type_id JOIN indent_customers ic ON ic.id=ii.indent_customer_id JOIN indent_groups ig ON ig.id=ic.indent_group_id WHERE ga.employee_shift_id=? AND ii.status=1 ORDER BY ii.id');
+    $q=$db->prepare('SELECT ii.id,ii.indent_customer_id,ft.id AS fuel_type_id,ii.issue_no,ii.quantity,ii.rate,ROUND(ii.quantity*ii.rate,2) AS amount,ii.issued_at,g.gun_code,ig.name AS customer_name,ic.name AS beneficiary_name,ft.name AS product,ii.vehicle_no,ii.driver_name,'.($cashReady?'COALESCE((SELECT SUM(cg.amount) FROM credit_cash_given cg WHERE cg.indent_issue_id=ii.id AND cg.status=1),0)':'0').' AS cash_given FROM indent_issues ii JOIN gun_assignments ga ON ga.id=ii.assignment_id JOIN fuel_guns g ON g.id=ga.gun_id JOIN fuel_types ft ON ft.id=g.fuel_type_id JOIN indent_customers ic ON ic.id=ii.indent_customer_id JOIN indent_groups ig ON ig.id=ic.indent_group_id WHERE ga.employee_shift_id=? AND ii.status=1 ORDER BY ii.id');
     $q->execute([$id]);$creditIssues=$q->fetchAll(PDO::FETCH_ASSOC);
     // Cash Given is cash paid out to credit customers from this cashier's drawer (not fuel).
     $cashGiven=0.;
@@ -997,6 +997,51 @@ try{
                 $db->prepare('UPDATE indent_issues SET status=2 WHERE id=?')->execute([$entry]);
                 // Cash Given entered on the same slip row goes with the slip.
                 if(credit_cash_given_ready($db))$db->prepare('UPDATE credit_cash_given SET status=2 WHERE indent_issue_id=? AND status=1')->execute([$entry]);
+            }elseif(is_array($input['edit']??null)){
+                // Full correction of a saved credit slip: customer, product, quantity, cash given, vehicle and driver.
+                $e=$input['edit'];
+                $q=$db->prepare('SELECT ig.id,ig.name,ig.credit_limit,ig.status,ic.status AS customer_status FROM indent_customers ic JOIN indent_groups ig ON ig.id=ic.indent_group_id WHERE ic.id=? AND ig.branch_id=? FOR UPDATE');
+                $q->execute([(int)($e['beneficiary_id']??0),$branch]);$who=$q->fetch(PDO::FETCH_ASSOC);
+                if(!$who||(int)$who['status']!==1||(int)$who['customer_status']!==1)csc_bad('Select an active branch credit customer.',422);
+                $newGroup=(int)$who['id'];$newCustomer=(int)$e['beneficiary_id'];
+                $fuel=(int)($e['fuel_type_id']??0);
+                $q=$db->prepare('SELECT g.fuel_type_id FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id WHERE ga.id=?');$q->execute([(int)$before['assignment_id']]);$oldFuel=(int)$q->fetchColumn();
+                $assignmentId=(int)$before['assignment_id'];$rate=(string)$before['rate'];
+                if($fuel<1)csc_bad('Select a product.',422);
+                if($fuel!==$oldFuel){
+                    $q=$db->prepare('SELECT ga.id FROM gun_assignments ga JOIN fuel_guns g ON g.id=ga.gun_id WHERE ga.employee_shift_id=? AND g.fuel_type_id=? ORDER BY ga.started_at,ga.id LIMIT 1');$q->execute([$id,$fuel]);$assignmentId=(int)$q->fetchColumn();
+                    if(!$assignmentId)csc_bad('No gun of the selected product is assigned to this duty.',409);
+                    $q=$db->prepare('SELECT rate FROM fuel_prices WHERE branch_id=? AND fuel_type_id=? AND effective_at<=? ORDER BY effective_at DESC,id DESC LIMIT 1');$q->execute([$branch,$fuel,$before['issued_at']]);$rate=$q->fetchColumn();
+                    if($rate===false||(float)$rate<=0)csc_bad('Fuel rate is not configured for the selected product.',409);
+                }
+                $qty=trim((string)($e['quantity']??''));if(!preg_match('/^\d{1,5}(?:\.\d{1,3})?$/D',$qty)||(float)$qty<=0)csc_bad('Enter a positive quantity with up to 3 decimal places.');
+                $qty=number_format((float)$qty,3,'.','');$newCents=erp_calc_amount_cents((float)$qty,(float)$rate);if($newCents<1)csc_bad('Credit slip amount must be positive.');
+                if(isset($e['expected_amount'])&&$e['expected_amount']!==''&&abs((float)$e['expected_amount']*100-$newCents)>50.0001)csc_bad('Amount does not match quantity and fuel rate. Review the amount.',409);
+                $cash=trim((string)($e['cash_given']??'0'));if($cash==='')$cash='0';if(!preg_match('/^\d{1,10}(?:\.\d{1,2})?$/D',$cash))csc_bad('Enter a valid Cash Given amount (up to 2 decimals).');
+                $cashCents=(int)round((float)$cash*100);
+                $vehicle=trim((string)($e['vehicle_no']??''));$driver=trim((string)($e['driver_name']??''));
+                if(mb_strlen($vehicle)>30)csc_bad('Vehicle number is too long.');if(mb_strlen($driver)>150)csc_bad('Driver name is too long.');
+                $cashReady=credit_cash_given_ready($db);$oldCash=null;
+                if($cashReady){$q=$db->prepare('SELECT id,amount FROM credit_cash_given WHERE indent_issue_id=? AND status=1 FOR UPDATE');$q->execute([$entry]);$oldCash=$q->fetch(PDO::FETCH_ASSOC)?:null;}
+                elseif($cashCents>0)csc_bad('Cash Given is not available. Import the Cash Given SQL migration first.',409);
+                // Credit limit: the customer owes fuel plus any Cash Given paid out.
+                $oldOwe=erp_calc_amount_cents((float)$before['quantity'],(float)$before['rate'])+($oldCash?(int)round((float)$oldCash['amount']*100):0);
+                $newOwe=$newCents+$cashCents;$limit=$who['credit_limit'];
+                if((float)$limit>0&&($newGroup!==(int)$before['indent_group_id']||$newOwe>$oldOwe)){
+                    $q=$db->prepare('SELECT opening_date,opening_amount,balance_side FROM credit_account_opening_balances WHERE indent_group_id=?');$q->execute([$newGroup]);$opening=$q->fetch(PDO::FETCH_ASSOC);$base=$opening?$opening['opening_date']:null;
+                    $balance=$opening?erp_calc_cents((float)$opening['opening_amount'])*((int)$opening['balance_side']===2?-1:1):0;
+                    $q=$db->prepare('SELECT COALESCE(SUM(ROUND(ii.quantity*ii.rate,2)),0) FROM indent_issues ii JOIN indent_customers ic ON ic.id=ii.indent_customer_id JOIN operational_days od ON od.id=ii.operational_day_id WHERE ic.indent_group_id=? AND od.branch_id=? AND ii.status=1 AND ii.id<>?'.($base?' AND od.business_date>?':''));$q->execute($base?[$newGroup,$branch,$entry,$base]:[$newGroup,$branch,$entry]);$balance+=erp_calc_cents((float)$q->fetchColumn());
+                    $q=$db->prepare('SELECT COALESCE(SUM(amount),0) FROM collections WHERE indent_group_id=? AND branch_id=? AND status=1 AND temporary_credit_id IS NULL'.($base?' AND received_at>?':''));$q->execute($base?[$newGroup,$branch,$base.' 23:59:59']:[$newGroup,$branch]);$balance-=erp_calc_cents((float)$q->fetchColumn());
+                    if($cashReady){$q=$db->prepare('SELECT COALESCE(SUM(amount),0) FROM credit_cash_given WHERE indent_group_id=? AND branch_id=? AND status=1 AND (indent_issue_id IS NULL OR indent_issue_id<>?)');$q->execute([$newGroup,$branch,$entry]);$balance+=erp_calc_cents((float)$q->fetchColumn());}
+                    if($balance+$newOwe>erp_calc_cents((float)$limit))csc_bad('Updated credit slip would exceed the customer credit limit.',409);
+                }
+                $db->prepare('UPDATE indent_issues SET indent_customer_id=?,assignment_id=?,quantity=?,rate=?,vehicle_no=?,driver_name=? WHERE id=? AND status=1')->execute([$newCustomer,$assignmentId,$qty,$rate,$vehicle?:null,$driver?:null,$entry]);
+                if($cashReady){
+                    if($cashCents>0&&$oldCash)$db->prepare('UPDATE credit_cash_given SET amount=?,indent_group_id=?,indent_customer_id=?,vehicle_no=?,driver_name=? WHERE id=?')->execute([number_format($cashCents/100,2,'.',''),$newGroup,$newCustomer,$vehicle?:null,$driver?:null,(int)$oldCash['id']]);
+                    elseif($cashCents>0)$db->prepare('INSERT INTO credit_cash_given (branch_id,operational_day_id,indent_group_id,indent_customer_id,indent_issue_id,employee_shift_id,given_by,reference_no,amount,given_at,status,vehicle_no,driver_name,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)')->execute([$branch,(int)$before['operational_day_id'],$newGroup,$newCustomer,$entry,$id,(int)$shift['employee_id'],$before['issue_no'],number_format($cashCents/100,2,'.',''),$before['issued_at'],$vehicle?:null,$driver?:null,null,$actor]);
+                    elseif($oldCash)$db->prepare('UPDATE credit_cash_given SET status=2 WHERE id=?')->execute([(int)$oldCash['id']]);
+                }
+                $after=['customer'=>$newCustomer,'fuel_type_id'=>$fuel,'assignment_id'=>$assignmentId,'quantity'=>$qty,'rate'=>$rate,'amount_cents'=>$newCents,'cash_given'=>number_format($cashCents/100,2,'.',''),'vehicle_no'=>$vehicle,'driver_name'=>$driver,'old_cash'=>$oldCash];
             }else{
                 $after=csc_num($input['amount']??null,'credit quantity',3,false);if((float)$after>9999999999999.999)csc_bad('Credit quantity exceeds allowed maximum.');
                 if((float)$after>(float)$before['quantity']&&(float)$limit>0){

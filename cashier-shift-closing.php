@@ -1160,7 +1160,41 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
    catch(e){notice(e.message||'Payment correction failed.');}finally{setBusy(false);}
  }
  function renderEditableHistory(id,records,columns,amountIndex,kind){const body=$(id);if(!body)return;body.replaceChildren();records.forEach((r,i)=>{const tr=mk('tr');columns.forEach(fn=>tr.append(mk('td','',fn(r,i))));attachCorrection(tr,tr.children[amountIndex],r.amount,(del,amount)=>correctEntry(kind,r.id,r.amount,del,amount));body.append(tr);});emptyHistory(body,columns.length+1);}
- function renderCreditHistory(){const body=$('scCreditIssuedRows');if(!body||!state.data)return;body.replaceChildren();for(const [i,r] of (state.data.finances.credit_issues||[]).entries()){const tr=mk('tr');[i+1,r.issue_no||'—',r.customer_name||r.beneficiary_name||'—',r.product||'—',Number(r.quantity||0).toFixed(3),money(r.amount||0),r.cash_given==null?'—':money(r.cash_given),[r.vehicle_no,r.driver_name].filter(Boolean).join(' / ')||'—',r.issued_at||'—'].forEach(x=>tr.append(mk('td','',x)));if(r.id)attachCorrection(tr,tr.children[4],r.quantity,(del,amount)=>correctEntry('credit_issue',r.id,r.quantity,del,amount,3),3,'litres');else if(r.cash_given_id)attachCorrection(tr,tr.children[6],r.cash_given,(del,amount)=>correctEntry('cash_given',r.cash_given_id,r.cash_given,del,amount),2,'Cash Given');else tr.append(mk('td','','—'));body.append(tr);} $('scCreditIssuedModalTotal').textContent=money(Number(state.data.finances.credit_issued||0)+Number(state.data.finances.cash_given||0));$('scCreditEmpty').hidden=body.children.length>0;$('scCreditIssuedTable').hidden=!body.children.length;}
+ function attachCreditEdit(tr,r){
+   const action=mk('td','sc-no-print'),wrap=mk('div','d-flex flex-wrap gap-1 justify-content-center');tr.append(action);action.append(wrap);
+   if(!edit()||!state.data?.header_editable){action.textContent='—';return;}
+   const original=[...tr.children].slice(2,8).map(c=>c.textContent);
+   const btn=(name,cls,fn)=>{const b=mk('button','btn btn-sm '+cls,name);b.type='button';b.addEventListener('click',()=>{if(!state.busy)fn();});wrap.append(b);};
+   const normal=()=>{[...tr.children].slice(2,8).forEach((c,i)=>{c.textContent=original[i];});wrap.replaceChildren();
+     btn('Edit','btn-outline-primary',startEdit);
+     btn('Delete','btn-outline-danger',()=>{wrap.replaceChildren();wrap.append(mk('span','small text-danger w-100','Delete this entry?'));btn('Confirm','btn-danger',()=>correctEntry('credit_issue',r.id,r.quantity,true,undefined,3));btn('Cancel','btn-outline-secondary',normal);});};
+   const startEdit=async()=>{
+     try{if(!state.csOptions)await csLoadOptions();}catch(e){notice(e.message||'Unable to load credit options.');return;}
+     const cells=[...tr.children],mkIn=(type,val,step)=>{const i=mk('input','form-control form-control-sm');i.type=type;if(step)i.step=step;if(type==='number')i.min='0';i.value=val??'';return i;};
+     const customer=mk('select','form-select form-select-sm');option(customer,csCustomers().map(c=>[c.group_name===c.name?c.name:c.group_name+' / '+c.name+(c.vehicle_no?' · '+c.vehicle_no:''),c.id]));customer.value=String(r.indent_customer_id);
+     const product=mk('select','form-select form-select-sm');const fuels=(state.csOptions?.fuels||[]);option(product,fuels.map(f=>[f.name,f.id]));product.value=String(r.fuel_type_id);
+     const qty=mkIn('number',Number(r.quantity).toFixed(3),'0.001'),amount=mkIn('number',String(Math.round(Number(r.amount))),'1'),cash=mkIn('number',Number(r.cash_given||0)>0?Number(r.cash_given).toFixed(2):'','0.01');
+     const vehicle=mkIn('text',r.vehicle_no||''),driver=mkIn('text',r.driver_name||'');vehicle.maxLength=30;driver.maxLength=150;vehicle.placeholder='Vehicle';driver.placeholder='Driver';
+     const rate=()=>{const rows=csAssignments().filter(g=>String(g.fuel_type_id)===product.value);const g=rows[0];return g&&Number(g.rate)>0?Number(g.rate):Number(r.rate);};
+     const recalcFromQty=()=>{const q=Number(qty.value);amount.value=q>0?String(Math.round(Math.round(q*rate()*100+1e-7)/100)):'';};
+     qty.addEventListener('input',recalcFromQty);product.addEventListener('change',recalcFromQty);
+     amount.addEventListener('change',()=>{const n=Number(amount.value),rt=rate();if(n>0&&rt>0){qty.value=(Math.round(n/rt*1000)/1000).toFixed(3);amount.value=String(Math.round(Math.round(Number(qty.value)*rt*100+1e-7)/100));}});
+     cells[2].replaceChildren(customer);cells[3].replaceChildren(product);cells[4].replaceChildren(qty);cells[5].replaceChildren(amount);cells[6].replaceChildren(cash);
+     const vd=mk('div','d-flex flex-column gap-1');vd.append(vehicle,driver);cells[7].replaceChildren(vd);
+     wrap.replaceChildren();
+     const save=async()=>{
+       if(!customer.value){notice('Select customer.');return;}if(!product.value){notice('Select product.');return;}
+       if(!/^\d{1,5}(?:\.\d{1,3})?$/.test(qty.value.trim())||Number(qty.value)<=0){notice('Enter a valid quantity (up to 3 decimals).');qty.focus();return;}
+       if(cash.value.trim()!==''&&!/^\d+(?:\.\d{1,2})?$/.test(cash.value.trim())){notice('Enter a valid Cash Given amount.');cash.focus();return;}
+       if(!edit()||!state.data?.header_editable||state.busy)return;setBusy(true);
+       try{const res=await api('correct_entry',{kind:'credit_issue',entry_id:r.id,previous_amount:Number(r.quantity).toFixed(3),delete:false,edit:{beneficiary_id:customer.value,fuel_type_id:product.value,quantity:qty.value.trim(),expected_amount:amount.value,cash_given:cash.value.trim()||'0',vehicle_no:vehicle.value.trim(),driver_name:driver.value.trim()}});await load(true);if(state.data)notice(res.message,'success');}
+       catch(e){notice(e.message||'Correction failed.');}finally{setBusy(false);}
+     };
+     btn('Save','btn-success',save);btn('Cancel','btn-outline-secondary',normal);
+   };
+   normal();
+ }
+ function renderCreditHistory(){const body=$('scCreditIssuedRows');if(!body||!state.data)return;body.replaceChildren();for(const [i,r] of (state.data.finances.credit_issues||[]).entries()){const tr=mk('tr');[i+1,r.issue_no||'—',r.customer_name||r.beneficiary_name||'—',r.product||'—',Number(r.quantity||0).toFixed(3),money(r.amount||0),r.cash_given==null?'—':money(r.cash_given),[r.vehicle_no,r.driver_name].filter(Boolean).join(' / ')||'—',r.issued_at||'—'].forEach(x=>tr.append(mk('td','',x)));if(r.id)attachCreditEdit(tr,r);else if(r.cash_given_id)attachCorrection(tr,tr.children[6],r.cash_given,(del,amount)=>correctEntry('cash_given',r.cash_given_id,r.cash_given,del,amount),2,'Cash Given');else tr.append(mk('td','','—'));body.append(tr);} $('scCreditIssuedModalTotal').textContent=money(Number(state.data.finances.credit_issued||0)+Number(state.data.finances.cash_given||0));$('scCreditEmpty').hidden=body.children.length>0;$('scCreditIssuedTable').hidden=!body.children.length;}
  function renderSourceHistory(){const f=state.data.finances,body=$('scSources');body.replaceChildren();for(const r of f.adjustments||[]){const tr=mk('tr');tr.append(mk('td','',r.adjustment_kind.replace(/_/g,' ')),mk('td','',r.notes||r.reference_no||r.created_at),mk('td','sc-amount',money(r.amount)));if(r.adjustment_kind==='cash_handover')attachCorrection(tr,tr.children[2],r.amount,(del,amount)=>changeCashReceipt(r,del?'delete_cash_receipt':'edit_cash_receipt',amount));else attachCorrection(tr,tr.children[2],r.amount,(del,amount)=>correctEntry(r.adjustment_kind,r.id,r.amount,del,amount));body.append(tr);}
    for(const r of (f.sources||[]).filter(r=>r.source_kind==='collection')){const tr=mk('tr');tr.append(mk('td','','Credit Collection'),mk('td','',r.ref||r.source_id),mk('td','sc-amount',money(r.amount)));attachCorrection(tr,tr.children[2],r.amount,(del,amount)=>correctEntry('collection',r.source_id,r.amount,del,amount));body.append(tr);}
    for(const r of f.lube_lines||[]){const tr=mk('tr');tr.append(mk('td','','Lube Sale'),mk('td','',r.sale_ref+' · '+r.product_name+' · '+r.sold_qty),mk('td','sc-amount',money(r.line_total)));if(r.id){tr.children[1].append(mk('div','small text-muted','Rate: '+money(r.selling_rate)));attachCorrection(tr,tr.children[1],r.selling_rate,(del,amount)=>correctEntry('lube_line',r.id,r.selling_rate,del,amount),2,'selling rate');}else tr.append(mk('td','','—'));body.append(tr);}
