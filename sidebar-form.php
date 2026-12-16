@@ -719,13 +719,7 @@ $pageTitle = 'Sidebar Menu Form';
 
                 if (form.elements[name]) {
 
-                    form.elements[name].value =
-
-                        menu[name] === null
-
-                            ? ""
-
-                            : menu[name];
+                    form.elements[name].value = (menu[name] === null || (name === "sort_order" && Number(menu[name]) === 0)) ? "" : menu[name];
 
                 }
 
