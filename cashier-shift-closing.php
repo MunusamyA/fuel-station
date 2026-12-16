@@ -897,7 +897,7 @@ for(const x of a.lines){const g=state.data.guns.find(g=>g.assignment_id===x.assi
      $('scHeaderRule').hidden=false;
    $('scHeaderRule').textContent=locked
        ?(state.data.retime_editable?'Cashier is locked, but you may correct the working date and shift. Review any old receipt timestamps together with the corrected duty.':(state.data.retime_reason||'Posted entries must be reconciled before retiming.'))
-       :'Cashier, duty date and shift can be changed together in one save. Date/shift use the configured shift timings. The cashier must be marked Present on the new date, and the business day must be open.';
+       :(state.data.retime_editable?'':(state.data.retime_reason?state.data.retime_reason+' ':''))+'Cashier, duty date and shift can be changed together in one save. Date/shift use the configured shift timings. The cashier must be marked Present on the new date, and the business day must be open.';
      if(field==='shift')$('scHeaderShift').focus();
    }
    renderLegacyReceiptReview();modal('scHeaderEditModal').show();

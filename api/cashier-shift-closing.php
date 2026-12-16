@@ -131,8 +131,7 @@ function csc_retime_allowed(PDO $db,int $id): void {
     // (see csc_move_duty_entries), so they no longer block a date/shift correction.
     $q=$db->prepare('SELECT COUNT(*) FROM gun_assignments WHERE employee_shift_id=? AND (status<>1 OR ended_at IS NOT NULL OR closing_meter_value IS NOT NULL)');$q->execute([$id]);
     if((int)$q->fetchColumn()>0)csc_bad('Duty #'.$id.' has handed-over guns. Reopen it before correcting.',409);
-    $saved=csc_saved($db,$id);if(!empty($saved['tender_details']))csc_bad('Duty #'.$id.' has linked tender details. Reconcile them before retiming.',409);
-    foreach($saved['adjustments'] as $a)if(($a['adjustment_kind']??'')!=='cash_handover')csc_bad('Duty #'.$id.' has non-handover adjustments. Manual reconciliation required.',409);
+    // Saved tender details and cash adjustments stay with the duty; adjustment dates are shifted in csc_retime_duty.
 }
 /** Move every entry of a duty to a corrected working day and/or cashier. $deltaDays shifts timestamps by whole days. */
 function csc_move_duty_entries(PDO $db,int $id,int $dayId,int $deltaDays,?int $newEmployee=null): array {
@@ -212,6 +211,9 @@ function csc_retime_duty(PDO $db,array $input,array $shift,int $branch,array $ac
         $event['legacy_recorded_at']=$event['legacy_recorded_at']??$before['recorded_at'];$event['transaction_date']=$date;$event['updated_by']=(int)$access['user']['id'];$event['updated_at']=duty_now();
         if($idx===null)$saved['adjustments'][]=$event;else $saved['adjustments'][$idx]=$event;
     }
+    // Non-handover adjustments (office given, advances, etc.) keep their entries; move their working date with the duty.
+    $deltaDays=(int)(new DateTimeImmutable((string)$shift['business_date']))->diff(new DateTimeImmutable($date))->format('%r%a');
+    if($deltaDays!==0)foreach($saved['adjustments'] as $i=>$a){if(($a['adjustment_kind']??'')!=='cash_handover'&&!empty($a['transaction_date'])&&preg_match('/^\d{4}-\d{2}-\d{2}$/',(string)$a['transaction_date']))$saved['adjustments'][$i]['transaction_date']=(new DateTimeImmutable((string)$a['transaction_date']))->modify(($deltaDays>=0?'+':'').$deltaDays.' days')->format('Y-m-d');}
     // Keep receipt amounts, denominations and draft readings. Recompute totals on finalization.
     $saved['closing_date']=substr($end,0,10);$saved['closing_time']=substr($end,11,8);csc_store_draft($db,$id,$saved,(int)$access['user']['id']);
     // A date/financial correction must never commit without an audit record.
@@ -258,8 +260,9 @@ function csc_change_duty_details(PDO $db,array $input,array $shift,int $branch,a
         if($draft){
             if((int)$draft['status']!==1)csc_bad('This duty was already finalized.',409);
             $snapshot=json_decode((string)$draft['closing_json'],true);
-            if(!is_array($snapshot)||!empty($snapshot['adjustments']))csc_bad('The closing draft contains adjustments and must be reviewed before changing cashier or date.',409);
-            $resetDraft=true;
+            if(!is_array($snapshot))csc_bad('The closing draft is unreadable. Reload and try again.',409);
+            // A draft holding adjustments is kept (it links saved cash entries); otherwise it is reset.
+            $resetDraft=empty($snapshot['adjustments']);
         }
         if($date>substr($now,0,10))csc_bad('Updated working date would be in the future.',409);
         csc_require_present($db,(int)$employee,$branch,$date);
